@@ -6,17 +6,17 @@
 #include <sys/time.h>
 #include <time.h>
 
-#if __has_include("secrets.h")
-#include "secrets.h"
+#if __has_include("BlynkSettings.h")
+#include "BlynkSettings.h"
 #else
-#include "secrets.example.h"
+#include "BlynkSettings.example.h"
 #endif
 
 #ifndef HUB_BLYNK_SERVER
 #define HUB_BLYNK_SERVER "blynk.cloud"
 #endif
 #if defined(BLYNK_AUTH_TOKEN)
-#error "Remove BLYNK_AUTH_TOKEN from secrets.h; Blynk app provisioning supplies it."
+#error "Remove BLYNK_AUTH_TOKEN from BlynkSettings.h; Blynk app provisioning supplies it."
 #endif
 
 #define BLYNK_FIRMWARE_VERSION "0.1.0"
@@ -62,12 +62,16 @@ struct OrbDisplay {
 };
 
 OrbDisplay orbs[displayCount];
+NodeAge nodeAges[displayCount - 1];
 bool edgentStarted = false;
 bool wasBlynkConnected = false;
 bool timeConfigured = false;
 bool timeWarningLogged = false;
 bool hubUpdatePending = false;
 HubPollStatus hubPollStatus;
+HubMirror hubMirror;
+bool hubTokenConfirmed = false;
+uint32_t lastMirrorWriteMs = 0;
 uint32_t timeConfigStarted = 0;
 int64_t hubUpdateReceivedUs = 0;
 
@@ -257,6 +261,19 @@ void clearNodeStatuses() {
     }
 }
 
+void refreshNodeAges() {
+    const time_t now = time(nullptr);
+    for (size_t i = 1; i < displayCount; ++i) {
+        const int minutes = nodeAges[i - 1].minutes(now);
+        if (minutes < 0) {
+            lv_label_set_text(orbs[i].contact, "Age --:--");
+        } else {
+            lv_label_set_text_fmt(orbs[i].contact, "Age %02d:%02d",
+                                  minutes / 60, minutes % 60);
+        }
+    }
+}
+
 void setHubToken(const char* text) {
     const bool valid = isValidHubToken(text);
     const char* nextToken = valid ? text : "";
@@ -269,6 +286,8 @@ void setHubToken(const char* text) {
     }
     portEXIT_CRITICAL(&hubTokenMux);
 
+    hubTokenConfirmed = valid;
+    if (changed || !valid) hubMirror.clear();
     if (!valid) {
         Serial.println("Hub token missing or invalid on V101; enter the Hub device token");
     } else if (changed) {
@@ -278,6 +297,8 @@ void setHubToken(const char* text) {
         hubPollStatus.setOnline(false);
         hubUpdatePending = false;
         clearNodeStatuses();
+        for (NodeAge& age : nodeAges) age.clear();
+        refreshNodeAges();
         if (hubPollTask) {
             lv_label_set_text(orbs[0].contact, valid ? "Waiting Hub data" : "Set Hub token");
             lv_obj_set_style_text_color(orbs[0].contact, lv_color_hex(0xffa500), 0);
@@ -301,10 +322,12 @@ void serviceHubResults() {
         lv_label_set_text(orbs[0].contact, "Hub data stale");
         lv_obj_set_style_text_color(orbs[0].contact, lv_color_hex(0xffa500), 0);
         clearNodeStatuses();
+        refreshNodeAges();
         return;
     }
 
     clearNodeStatuses();
+    hubMirror.update(result.readings);
     for (size_t i = 0; i < hubDataPinCount; ++i) {
         if (result.readings.present & (uint32_t{1} << i)) {
             updateReading(hubDataPins[i], result.readings.values[i]);
@@ -313,6 +336,7 @@ void serviceHubResults() {
                           static_cast<unsigned>(hubDataPins[i]));
         }
     }
+    refreshNodeAges();
     recordBlynkUpdate();
     const uint32_t allPresent = (uint32_t{1} << hubDataPinCount) - 1;
     if (result.readings.present != allPresent) {
@@ -321,6 +345,24 @@ void serviceHubResults() {
         lv_obj_set_style_text_color(orbs[0].contact, lv_color_hex(0xffa500), 0);
     } else {
         lv_obj_set_style_text_color(orbs[0].contact, lv_color_white(), 0);
+    }
+}
+
+void serviceHubMirror() {
+    constexpr uint32_t writeIntervalMs = 250;
+    if (!Blynk.connected() || !hubTokenConfirmed || !hubMirror.pending() ||
+        uint32_t(millis() - lastMirrorWriteMs) < writeIntervalMs) return;
+    for (size_t i = 0; i < hubDataPinCount; ++i) {
+        if (!(hubMirror.pending() & (uint32_t{1} << i))) continue;
+        Blynk.virtualWrite(hubDataPins[i], hubMirror.value(i));
+        if (!Blynk.connected()) {
+            Serial.printf("Failed to write Orb V%u; will retry after reconnect\n",
+                          static_cast<unsigned>(hubDataPins[i]));
+            return;
+        }
+        hubMirror.sent(i);
+        lastMirrorWriteMs = millis();
+        return;
     }
 }
 
@@ -351,18 +393,29 @@ void drawTemperatureScale(lv_event_t* event) {
     constexpr int startAngle = 135;
     constexpr int segmentCount = 8;
     constexpr int sweep = 270;
+    constexpr int temperatureRangeF = 80;
+    constexpr int pointerRangeF = 2;
+    constexpr int pointerSweep = (pointerRangeF * sweep + temperatureRangeF / 2) /
+                                 temperatureRangeF;
+    const int pointerStart = orb.scaleDegrees - pointerSweep;
     for (int i = 0; i < segmentCount; ++i) {
         const int start = i * sweep / segmentCount;
         const int end = (i + 1) * sweep / segmentCount - 3;
         arc.color = lv_color_hex(0x507927);
         lv_draw_arc(lv_event_get_draw_ctx(event), &arc, &center, radius,
                     startAngle + start, startAngle + end);
-        const int activeEnd = orb.scaleDegrees < end ? orb.scaleDegrees : end;
+        const int activeEnd = pointerStart < end ? pointerStart : end;
         if (activeEnd > start) {
             arc.color = lv_color_hex(0xc8ff00);
             lv_draw_arc(lv_event_get_draw_ctx(event), &arc, &center, radius,
                         startAngle + start, startAngle + activeEnd);
         }
+    }
+    if (orb.scaleDegrees > pointerStart) {
+        arc.color = lv_color_hex(0xff0000);
+        lv_draw_arc(lv_event_get_draw_ctx(event), &arc, &center, radius,
+                    startAngle + (pointerStart < 0 ? 0 : pointerStart),
+                    startAngle + orb.scaleDegrees);
     }
 }
 
@@ -395,17 +448,14 @@ void updateReading(uint16_t pin, const char* text) {
     OrbDisplay& orb = orbs[mapping.orb];
     if (mapping.field == OrbField::LastContact) {
         if (mapping.orb == 0) return;
-        const char* contactTime = text;
         const NodeStatus status = nodeStatusFromContact(text);
+        nodeAges[mapping.orb - 1].update(text, time(nullptr));
         switch (status) {
         case NodeStatus::Online:
             setStatusLabel(orb.status, "Online");
-            if (strncmp(text, "ONLINE ", sizeof("ONLINE ") - 1) == 0)
-                contactTime += sizeof("ONLINE ") - 1;
             break;
         case NodeStatus::Offline:
             setStatusLabel(orb.status, "Offline");
-            contactTime += sizeof("OFFLINE ") - 1;
             break;
         case NodeStatus::Unknown:
             setStatusLabel(orb.status, "Unknown");
@@ -419,7 +469,6 @@ void updateReading(uint16_t pin, const char* text) {
             Serial.printf("Empty contact time on V%u\n", static_cast<unsigned>(pin));
             return;
         }
-        lv_label_set_text_fmt(orb.contact, "Updated %s", contactTime);
         return;
     }
 
@@ -507,7 +556,8 @@ void initializeDisplays() {
         if (i != 0) {
             orb.battery = createLabel(orb.screen, &lv_font_montserrat_14, 154, "Battery --%");
         }
-        orb.contact = createLabel(orb.screen, &lv_font_montserrat_14, 172, "Updated --:--");
+        orb.contact = createLabel(orb.screen, &lv_font_montserrat_14, 172,
+                                  i == 0 ? "Updated --:--" : "Age --:--");
         orb.status = createLabel(orb.screen, &lv_font_montserrat_14, 193,
                                  i == 0 ? "Starting..." : "Unknown");
         if (i != 0) setStatusLabel(orb.status, "Unknown");
@@ -533,6 +583,7 @@ void serviceDisplay() {
 
 BLYNK_CONNECTED() {
     Serial.println("Blynk connected");
+    hubTokenConfirmed = false;
     hubPollStatus.onConnected();
     Blynk.syncVirtual(V101);
 }
@@ -599,6 +650,7 @@ void loop() {
     serviceTime();
     serviceHubResults();
     serviceHubPollStatus();
+    serviceHubMirror();
     lv_timer_handler();
     delay(5);
 }

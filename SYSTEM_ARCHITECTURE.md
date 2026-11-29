@@ -24,7 +24,7 @@ flowchart LR
     BH -->|"HTTPS getAll with Hub token<br/>saved readings"| O
     D -->|"Orb V101: Hub token"| BO
     BO -->|"Blynk sync: V101"| O
-    O -->|"Blynk write: V99 polling status"| BO
+    O -->|"Blynk write: mirrored readings<br/>and V99 polling status"| BO
     BH --> D
     BO --> D
 ```
@@ -32,7 +32,8 @@ flowchart LR
 The Hub and Orb are separate Blynk devices with separate auth tokens. They
 may use the same template, but a template shares datastream definitions,
 not the values stored for each device. The Orb therefore queries the **Hub
-device** using the Hub token, rather than syncing its own sensor pins.
+device** using the Hub token and mirrors the received values to its own
+datastreams.
 No Blynk device-to-device forwarding automation is required.
 
 ## Components and communication
@@ -88,8 +89,11 @@ fetch the Hub's saved datastreams.
    one HTTPS `getAll` request for the Hub's saved values. It waits 10 seconds
    after each request before the next poll. Polling is performed in a
    separate task, and results are passed to the display loop.
-3. The Orb reads the relevant Hub values and updates its displays. It does
-   not mirror those sensor values into its own Blynk datastreams.
+3. The Orb updates its displays and writes changed Hub values to the same
+   pins on its own device, at most four writes per second. Only values that
+   differ from the last write are sent; pending changes wait for a connection.
+   Missing or invalid values are not written; a failed poll preserves previous
+   values.
 4. The Orb writes its polling result to **V99 on the Orb device**, on
    change and after reconnecting to Blynk.
 
@@ -111,12 +115,15 @@ converting them again.
 | Node 3 | Orb 4 | V2 | V6 | V12 | V32 | V22 |
 | Node 4 | Orb 5 | V3 | V7 | V13 | V33 | V23 |
 
-The Orb requests all Hub datastreams in one API call, but decodes V0-V13
-and V30-V33 only. It does not display V14 or read V20-V23. Node battery
-percentage is displayed in red below 10%.
+The Orb requests Hub values in one API call and mirrors V0-V14, V20-V23,
+and V30-V33 to its own device. It does not display V14 or battery voltages
+V20-V23. Node battery percentage is displayed in red below 10%. Configure
+matching datastream types and ranges on the Orb, including `-999` where
+the Hub can report an unavailable numeric value.
 
 | Orb-device pin | Type | Direction | Purpose |
 | --- | --- | --- | --- |
+| V0-V14, V20-V23, V30-V33 | Same as Hub | Orb to dashboard | Mirrored Hub values |
 | V101 | String | Dashboard to Orb | Hub device auth token |
 | V99 | String | Orb to dashboard | `Online` or `Offline` Hub-data polling status |
 
@@ -143,11 +150,12 @@ README for node wiring, pairing, Hub controls, and Hub datastream setup.
   remain visible. Successful polling alone does not establish freshness.
 - **Node contacts:** The Hub sends `--:--` before a valid contact time, an
   unprefixed 12-hour time for an online node, or `OFFLINE` plus the time
-  after a timeout. The Orb recognizes prefixed clock times and legacy
-  elapsed times, but currently does **not** recognize the Hub's unprefixed
-  12-hour online time; it shows `Unknown` for it. A missing or
-  unrecognized value also shows `Unknown`. Demo mode's `ONLINE --:--` is
-  unrecognized until the Hub clock is synchronized.
+  after a timeout. The Orb displays `Age HH:MM`, recalculated on each poll,
+  and shows `--:--` after 90 minutes or when contact is offline or unknown.
+  It recognizes unprefixed and prefixed 12-hour times and legacy elapsed
+  times. Clock times have minute precision and no date: the 90-minute cutoff
+  can be up to a minute early, and old saved online times can appear recent
+  after an Orb restart. Missing or unrecognized status shows `Unknown`.
 - **Clock:** The Hub and Orb synchronize time over the internet. A Hub
   reading received before clock synchronization can have `--:--` until a
   later report; the Orb waits for time synchronization before HTTPS polling.

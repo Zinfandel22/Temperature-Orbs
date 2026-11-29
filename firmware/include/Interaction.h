@@ -111,6 +111,7 @@ public:
 #endif
 
 #if defined(BOARD_BUTTON_PIN)
+    pinMode(BOARD_BUTTON_PIN, BUTTON_MODE);
     btn.setPressMs(BUTTON_HOLD_TIME_LONG_PRESS);
     btn.setLongPressIntervalMs(1000);
 

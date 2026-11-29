@@ -17,7 +17,12 @@ recent readings remain visible when disconnected and may be stale.
 Each received temperature value is logged to the serial monitor with its
 virtual pin. The Orbs read the Hub device's saved datastream values over
 HTTPS, starting when Wi-Fi and internet time are available and repeating
-10 seconds after each request.
+10 seconds after each request. The Orb also mirrors received Hub values to
+the same-numbered datastreams on its own Blynk device: V0-V14, V20-V23, and
+V30-V33. Values are written only when they change, at most four per second;
+pending changes wait for a Blynk connection. Missing or invalid values are not
+written, and a failed poll leaves the last mirrored values. Writes are not
+acknowledged individually by Blynk, and the change cache resets on restart.
 
 The Orb writes its Hub polling status to the Orb device's V99 string
 datastream: `Online` after a successful request containing usable data, and
@@ -42,25 +47,24 @@ synchronized. V14 is not displayed on Orb 1.
 | Orb 4 | Node 3 | V2 | V6 | V12 | V32 |
 | Orb 5 | Node 4 | V3 | V7 | V13 | V33 |
 
-V10-V13 provide node status and contact time. For example, `ONLINE 10:06 PM`
-shows `Online` and `Updated 10:06 PM`; `OFFLINE 10:06 PM` shows `Offline`
-with the same time. The Orbs also accept the legacy elapsed-time formats
-`HH:MM` (online) and `OFFLINE HH:MM`, and display the supplied time as
-`Updated HH:MM`. The Hub determines node status; the Orbs do not calculate it.
-A missing,
-`--:--`, or unrecognized value shows `Unknown`. Unrecognized contact values
-are logged to the serial monitor.
-The current Hub firmware sends unprefixed 12-hour times such as `10:06 PM`
-for real online nodes; the Orb does not currently recognize that format and
-shows `Unknown` for those values. Demo mode's `ONLINE --:--` is also
-unrecognized until the Hub clock is synchronized.
+V10-V13 provide node status and contact time. Node screens show `Age HH:MM`,
+the elapsed time since the last report, recalculated on each Hub poll.
+At 90 minutes, or when contact is unavailable or marked offline, age shows
+`--:--`. The Hub supplies contact times only to the minute, so the age and
+timeout can be up to one minute early. The Orb accepts unprefixed or `ONLINE`
+12-hour clock times, as well as legacy elapsed `HH:MM` values. `OFFLINE`
+indicates an offline node; missing, `--:--`, and unrecognized values show
+`Unknown`. Unrecognized contact values are logged to the serial monitor.
+Because clock times do not contain a date, an old saved online value can be
+mistaken for a recent contact after an Orb restart; the age is otherwise
+tracked across polls without wrapping at midnight.
 Node statuses become `Unknown` if a Hub request fails and are restored by
 subsequent contact values. A successful request can still return old values if
 the Hub stops updating Blynk; the HTTPS response contains no source timestamps.
 `Online` is green, `Offline` orange, and `Unknown` red;
 other connection messages are white. Node screens show battery percentage in
-red below 10%, and white at 10% or above. Battery voltage is not displayed;
-V20-V23 are no longer read or synchronized by the Orbs.
+red below 10%, and white at 10% or above. Battery voltage is mirrored to
+V20-V23 but is not displayed.
 
 ## Hardware
 
@@ -83,9 +87,9 @@ Connect grounds together and supply each display according to its module's
 specifications; do not assume every GC9A01 module accepts 5 V. Connect
 backlights as required by the module. The GPIO signals are 3.3 V.
 
-The existing button definitions use GPIO 26, 27 and 14, but this starter does
-not yet use those buttons. **Do not connect ESP32 GPIO inputs directly to 5 V.**
-If using the configured internal pulldowns, wire buttons to 3.3 V instead.
+The Blynk.Edgent reset button uses the left button on GPIO 26; the other button
+definitions are GPIO 27 and 14. **Do not connect ESP32 GPIO inputs directly to
+5 V.** The configured internal pulldown expects buttons to connect to 3.3 V.
 The existing diagram illustrates the signal connections but uses ILI9341
 displays and shows 5 V buttons; it is not a GC9A01 simulation or a safe
 button-voltage reference.
@@ -101,13 +105,13 @@ in the Orb device's V101 datastream for HTTPS polling.
 1. In Blynk.Console, create an ESP32/Wi-Fi template and add the datastreams
    listed above with their indicated types. Battery percentages use integer
    datastreams.
-2. Copy `firmware/config/secrets.example.h` to `firmware/config/secrets.h` and
+2. Copy `firmware/config/BlynkSettings.example.h` to `firmware/config/BlynkSettings.h` and
    set `BLYNK_TEMPLATE_ID` and `BLYNK_TEMPLATE_NAME` there. The local file
    takes precedence. If upgrading from the earlier
-   manual setup, remove `BLYNK_AUTH_TOKEN` from `secrets.h`; the app supplies
+   manual setup, remove `BLYNK_AUTH_TOKEN` from `BlynkSettings.h`; the app supplies
    it automatically.
    Do not put a Wi-Fi password or device token in the example file. Check your
-   local Git ignore rules before adding any private information to `secrets.h`.
+   local Git ignore rules before adding any private information to `BlynkSettings.h`.
 3. Hub polling defaults to `blynk.cloud`. If a request returns HTTP 308,
    set `HUB_BLYNK_SERVER` in the PlatformIO build flags to the Hub's regional
    hostname (shown at the bottom right of Blynk.Console), for example
@@ -140,13 +144,17 @@ in the Orb device's V101 datastream for HTTPS polling.
 7. Add a **String** datastream on V99 to the Orb device's template and a
    dashboard display widget to show the Hub polling status.
 8. The Hub must update its own datastreams listed above. The Orbs read those
-   Hub values directly; no cross-device forwarding automation is required.
+   Hub values directly and write them to the equivalent Orb datastreams; no
+   cross-device forwarding automation is required. Configure matching types
+   and ranges on both devices, including V14 (String) and V20-V23 (Double).
+   To mirror the Hub's `-999` unavailable sentinel, the Orb's numeric
+   datastream ranges must accept `-999`, including battery datastreams.
    An absent or invalid Hub datastream leaves its last reading in place.
 
 Provisioning stores Wi-Fi credentials and the device token in ESP32 NVS, so
-they persist across restarts. To provision again, hold the ESP32's **BOOT**
-button (GPIO 0, active low) for more than 10 but less than 20 seconds, then
-release it. This erases the stored Blynk configuration; it does not delete
+they persist across restarts. To provision again, hold the **left button**
+(GPIO 26, active high) for more than 10 but less than 20 seconds, then release
+it. This erases the stored Blynk configuration; it does not delete
 the device from Blynk. If provisioning times out after 10 minutes, restart the
 device to try again. Edgent attempts to migrate valid credentials from the
 previous Edgent version; if it does not reconnect, reset and provision again.

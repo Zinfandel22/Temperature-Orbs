@@ -9,7 +9,8 @@
 #include "OrbData.h"
 
 constexpr uint8_t hubDataPins[] = {
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 30, 31, 32, 33
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    20, 21, 22, 23, 30, 31, 32, 33
 };
 constexpr size_t hubDataPinCount = sizeof(hubDataPins) / sizeof(hubDataPins[0]);
 constexpr size_t hubDataValueSize = 64;
@@ -34,7 +35,7 @@ inline bool decodeHubReadings(JsonObjectConst object, HubReadings& readings) {
             if (!value.is<double>()) continue;
             const double number = value.as<double>();
             if (!isfinite(number) ||
-                (field == OrbField::BatteryLevel &&
+                (field == OrbField::BatteryLevel && number != -999 &&
                  (number < 0 || number > 100 || number != floor(number)))) continue;
             const int length = snprintf(readings.values[i], hubDataValueSize, "%.17g",
                                         number);
@@ -44,3 +45,39 @@ inline bool decodeHubReadings(JsonObjectConst object, HubReadings& readings) {
     }
     return readings.present != 0;
 }
+
+class HubMirror {
+public:
+    void clear() {
+        sent_ = 0;
+        pending_ = 0;
+    }
+
+    void update(const HubReadings& readings) {
+        for (size_t i = 0; i < hubDataPinCount; ++i) {
+            const uint32_t bit = uint32_t{1} << i;
+            if (!(readings.present & bit)) continue;
+            memcpy(values_[i], readings.values[i], strlen(readings.values[i]) + 1);
+            if (!(sent_ & bit) || strcmp(sentValues_[i], values_[i]) != 0) {
+                pending_ |= bit;
+            } else {
+                pending_ &= ~bit;
+            }
+        }
+    }
+
+    uint32_t pending() const { return pending_; }
+    const char* value(size_t index) const { return values_[index]; }
+    void sent(size_t index) {
+        memcpy(sentValues_[index], values_[index], strlen(values_[index]) + 1);
+        const uint32_t bit = uint32_t{1} << index;
+        sent_ |= bit;
+        pending_ &= ~bit;
+    }
+
+private:
+    char values_[hubDataPinCount][hubDataValueSize] = {};
+    char sentValues_[hubDataPinCount][hubDataValueSize] = {};
+    uint32_t sent_ = 0;
+    uint32_t pending_ = 0;
+};

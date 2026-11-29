@@ -1,4 +1,6 @@
 #include "OrbData.h"
+#include <assert.h>
+#include <stdlib.h>
 
 constexpr bool hasMapping(uint16_t pin, uint8_t orb, OrbField field) {
     return orbPinForVirtualPin(pin).orb == orb &&
@@ -70,6 +72,7 @@ static_assert(nodeStatusFromContact("OFFLINE 01:30") == NodeStatus::Offline, "of
 static_assert(nodeStatusFromContact("OFFLINE 99:59") == NodeStatus::Offline, "capped elapsed time");
 static_assert(nodeStatusFromContact("ONLINE 10:06 PM") == NodeStatus::Online, "online clock time");
 static_assert(nodeStatusFromContact("ONLINE 1:05 AM") == NodeStatus::Online, "single-digit hour");
+static_assert(nodeStatusFromContact("10:06 PM") == NodeStatus::Online, "unprefixed Hub time");
 static_assert(nodeStatusFromContact("OFFLINE 12:00 AM") == NodeStatus::Offline, "offline clock time");
 static_assert(nodeStatusFromContact("ONLINE 00:06 PM") == NodeStatus::Unknown, "invalid clock hour");
 static_assert(nodeStatusFromContact("ONLINE 13:06 PM") == NodeStatus::Unknown, "invalid clock hour");
@@ -84,3 +87,47 @@ static_assert(nodeStatusFromContact("OFFLINE 100:00") == NodeStatus::Unknown, "h
 static_assert(nodeStatusFromContact("12:60") == NodeStatus::Unknown, "invalid minutes");
 static_assert(nodeStatusFromContact("12:34 extra") == NodeStatus::Unknown, "unexpected suffix");
 static_assert(nodeStatusFromContact("offline 12:34") == NodeStatus::Unknown, "unexpected format");
+
+static time_t localTimestamp(int year, int month, int day, int hour, int minute, int dst = -1) {
+    tm value = {};
+    value.tm_year = year - 1900;
+    value.tm_mon = month - 1;
+    value.tm_mday = day;
+    value.tm_hour = hour;
+    value.tm_min = minute;
+    value.tm_isdst = dst;
+    return mktime(&value);
+}
+
+int main() {
+    assert(setenv("TZ", "UTC0", 1) == 0);
+    tzset();
+    const time_t now = localTimestamp(2026, 1, 2, 0, 20);
+    NodeAge age;
+    age.update("11:50 PM", now);
+    assert(age.minutes(now) == 30);
+    age.update("11:50 PM", now + 59 * 60);
+    assert(age.minutes(now + 59 * 60) == 89);
+    assert(age.minutes(now + 60 * 60) == -1);
+    age.update("11:50 PM", now + 24 * 60 * 60);
+    assert(age.minutes(now + 24 * 60 * 60) == -1);
+    age.update("12:19 AM", now);
+    assert(age.minutes(now) == 1);
+    age.update("OFFLINE 12:19 AM", now);
+    assert(age.minutes(now) == -1);
+    age.update("--:--", now);
+    assert(age.minutes(now) == -1);
+    age.update("ONLINE 00:05", now);
+    assert(age.minutes(now + 60) == 6);
+    age.update("ONLINE 00:05", 0);
+    assert(age.minutes(now) == -1);
+
+    assert(setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1) == 0);
+    tzset();
+    const time_t spring = localTimestamp(2026, 3, 8, 3, 10, 1);
+    age.update("1:55 AM", spring);
+    assert(age.minutes(spring) == 15);
+    const time_t fall = localTimestamp(2026, 11, 1, 1, 10, 0);
+    age.update("1:50 AM", fall);
+    assert(age.minutes(fall) == 20);
+}

@@ -16,8 +16,8 @@
 #if defined(ARDUINO_ESP32_DEV)
 
   // Generic ESP32 dev board (esp32dev)
-  #define BOARD_BUTTON_PIN            0     // BOOT button
-  #define BOARD_BUTTON_ACTIVE_LOW     true
+  #define BOARD_BUTTON_PIN            BUTTON_LEFT_PIN
+  #define BOARD_BUTTON_ACTIVE_LOW     false
 
   // Most (but not all) ESP32 dev boards have an LED on gpio2
   #define BOARD_LED_PIN               2

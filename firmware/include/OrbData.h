@@ -1,6 +1,8 @@
 #pragma once
 
 #include <stdint.h>
+#include <string.h>
+#include <time.h>
 
 enum class OrbField {
     None,
@@ -80,7 +82,7 @@ constexpr bool isContactClockTime(const char* text) {
 }
 
 constexpr NodeStatus nodeStatusFromContact(const char* text) {
-    if (isContactTime(text)) return NodeStatus::Online;
+    if (isContactTime(text) || isContactClockTime(text)) return NodeStatus::Online;
     const char online[] = "ONLINE ";
     const char offline[] = "OFFLINE ";
     const bool isOnline = text[0] == 'O' && text[1] == 'N';
@@ -93,6 +95,83 @@ constexpr NodeStatus nodeStatusFromContact(const char* text) {
         return NodeStatus::Unknown;
     return isOnline ? NodeStatus::Online : NodeStatus::Offline;
 }
+
+inline time_t contactClockTimestamp(const char* text, time_t now) {
+    if (!isContactClockTime(text)) return static_cast<time_t>(-1);
+    unsigned hour = text[0] - '0';
+    unsigned i = 1;
+    if (text[i] != ':') hour = hour * 10 + text[i++] - '0';
+    const unsigned minute = (text[i + 1] - '0') * 10 + text[i + 2] - '0';
+    hour = hour % 12 + (text[i + 4] == 'P' ? 12 : 0);
+
+    tm current;
+    if (!localtime_r(&now, &current)) return static_cast<time_t>(-1);
+    time_t latest = static_cast<time_t>(-1);
+    for (int day = 0; day <= 1; ++day) {
+        tm date = current;
+        date.tm_mday -= day;
+        date.tm_hour = 12;
+        date.tm_min = 0;
+        date.tm_sec = 0;
+        date.tm_isdst = -1;
+        if (mktime(&date) == static_cast<time_t>(-1)) continue;
+        for (int dst = -1; dst <= 1; ++dst) {
+            tm candidate = date;
+            candidate.tm_hour = hour;
+            candidate.tm_min = minute;
+            candidate.tm_sec = 0;
+            candidate.tm_isdst = dst;
+            const time_t timestamp = mktime(&candidate);
+            tm checked;
+            if (timestamp == static_cast<time_t>(-1) || timestamp > now ||
+                !localtime_r(&timestamp, &checked) ||
+                checked.tm_year != date.tm_year || checked.tm_mon != date.tm_mon ||
+                checked.tm_mday != date.tm_mday || checked.tm_hour != static_cast<int>(hour) ||
+                checked.tm_min != static_cast<int>(minute)) continue;
+            if (latest == static_cast<time_t>(-1) || timestamp > latest) latest = timestamp;
+        }
+    }
+    return latest;
+}
+
+class NodeAge {
+public:
+    void clear() { valid_ = false; }
+
+    void update(const char* text, time_t now) {
+        if (nodeStatusFromContact(text) != NodeStatus::Online || now < 1577836800) {
+            clear();
+            return;
+        }
+        if (valid_ && strcmp(contact_, text) == 0) return;
+        const char* value = strncmp(text, "ONLINE ", 7) == 0 ? text + 7 : text;
+        time_t timestamp;
+        if (isContactTime(value)) {
+            const unsigned minutes = ((value[0] - '0') * 10 + value[1] - '0') * 60 +
+                                     (value[3] - '0') * 10 + value[4] - '0';
+            timestamp = now - minutes * 60;
+        } else {
+            timestamp = contactClockTimestamp(value, now);
+        }
+        if (timestamp == static_cast<time_t>(-1) || strlen(text) >= sizeof(contact_)) {
+            clear();
+            return;
+        }
+        strcpy(contact_, text);
+        lastContact_ = timestamp;
+        valid_ = true;
+    }
+
+    int minutes(time_t now) const {
+        if (!valid_ || now < lastContact_ || now - lastContact_ >= 90 * 60) return -1;
+        return static_cast<int>((now - lastContact_) / 60);
+    }
+
+private:
+    char contact_[64] = {};
+    time_t lastContact_ = 0;
+    bool valid_ = false;
+};
 
 constexpr OrbPin orbPinForVirtualPin(uint16_t pin) {
     if (pin <= 3) return {static_cast<uint8_t>(pin + 1), OrbField::Temperature};
