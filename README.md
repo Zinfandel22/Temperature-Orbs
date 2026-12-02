@@ -8,6 +8,12 @@ complete system, data flows, datastreams, and status limitations.
 
 An ESP32 starter project for five 240x240 GC9A01 displays, LVGL 8 and
 Blynk. Orb 1 displays the hub sensor; Orbs 2-5 display Nodes 1-4.
+At startup the logo scrolls right to left across Orbs 5–1 for ten seconds
+before the normal screens appear. Networking and polling continue during
+the animation.
+The source logo is `firmware/assets/startup_logo.png`; after changing it,
+regenerate the embedded image with Pillow installed:
+`python scripts/convert_startup_logo.py firmware/assets/startup_logo.png firmware/assets/startup_logo.bin`.
 Temperatures arrive in Fahrenheit and are displayed without conversion. The segmented
 scale fills clockwise from 30 to 110 F and clamps at either end; the numeric
 reading still shows the actual temperature outside that range. Readings start
@@ -23,9 +29,10 @@ number, connection state, temperature, and virtual pin. The Orbs read the Hub de
 HTTPS, starting when Wi-Fi and internet time are available and repeating
 10 seconds after each polling cycle. Each cycle requests both the saved data
 and the Hub's connection status, so check the request rate against your Blynk
-plan. Pressing the right button (GPIO 14) immediately wakes the Hub polling
-task and requests fresh saved data and Hub connection status. The normal
-10-second poll cycle resumes after the immediate request. The Orb also mirrors received Hub values to
+plan. A short right-button click (GPIO 14) wakes the Hub polling task to
+request saved data and Hub connection status. A poll already in progress
+finishes first; a valid Hub token, Wi-Fi, and synchronized time are required.
+The normal 10-second poll cycle resumes afterward. The Orb also mirrors received Hub values to
 the same-numbered datastreams on its own Blynk device: V0-V14, V20-V23, and
 V30-V33. Values are written only when they change, at most four per second;
 pending changes wait for a Blynk connection. Missing or invalid values are not
@@ -40,6 +47,11 @@ Hub's actual Blynk connection state: saved data may be returned while the
 Hub is offline. Hub connection status is shown separately on Orb 1. If the
 Orb disconnects from Blynk, the dashboard can show
 the last published status until the Orb reconnects.
+
+On boot, the Orb prints `BLYNK_FIRMWARE_VERSION` from `BlynkSettings.h` to
+the serial monitor and sends it once to the Orb device's V15 String datastream on its first Blynk
+connection. If the connection drops during the write, it retries on reconnect.
+Blynk does not acknowledge individual writes.
 
 Orb 1 shows the local receipt time of the latest successful Hub data request
 in Los Angeles time (PST/PDT). It is not necessarily the time the source
@@ -100,8 +112,10 @@ Connect grounds together and supply each display according to its module's
 specifications; do not assume every GC9A01 module accepts 5 V. Connect
 backlights as required by the module. The GPIO signals are 3.3 V.
 
-The Blynk.Edgent reset button uses the left button on GPIO 26; the other button
-definitions are GPIO 27 and 14. **Do not connect ESP32 GPIO inputs directly to
+The Blynk.Edgent reset button uses the left button on GPIO 26; the middle
+button is GPIO 27 and the right button is GPIO 14. All three debounced button
+presses are logged to the serial monitor; the middle button has no other
+function. **Do not connect ESP32 GPIO inputs directly to
 5 V.** The configured internal pulldown expects buttons to connect to 3.3 V.
 The existing diagram illustrates the signal connections but uses ILI9341
 displays and shows 5 V buttons; it is not a GC9A01 simulation or a safe
@@ -119,7 +133,7 @@ in the Orb device's V101 datastream for HTTPS polling.
    listed above with their indicated types. Battery percentages use integer
    datastreams.
 2. Copy `firmware/config/BlynkSettings.example.h` to `firmware/config/BlynkSettings.h` and
-   set `BLYNK_TEMPLATE_ID` and `BLYNK_TEMPLATE_NAME` there. The local file
+   set `BLYNK_TEMPLATE_ID`, `BLYNK_TEMPLATE_NAME`, and `BLYNK_FIRMWARE_VERSION` there. The local file
    takes precedence. If upgrading from the earlier
    manual setup, remove `BLYNK_AUTH_TOKEN` from `BlynkSettings.h`; the app supplies
    it automatically.
@@ -155,7 +169,8 @@ in the Orb device's V101 datastream for HTTPS polling.
    share the token, and rotate it if exposed. The Orb keeps the token in
    memory, not in its own application storage or firmware configuration.
 7. Add a **String** datastream on V99 to the Orb device's template and a
-   dashboard display widget to show the Hub polling status.
+   dashboard display widget to show the Hub polling status. Add another
+   **String** datastream on V15 to display the Orb firmware version.
 8. The Hub must update its own datastreams listed above. The Orbs read those
    Hub values directly and write them to the equivalent Orb datastreams; no
    cross-device forwarding automation is required. Configure matching types
@@ -181,8 +196,18 @@ updates. If the template ID is missing or still a placeholder, Orb 1 shows
 credentials during migration, so do not share unredacted serial logs.
 Hub polling uses a separate certificate-verified TLS 1.2 connection with a
 shared send/receive buffer to reduce memory usage alongside Blynk's connection.
-If the Hub HTTPS connection fails, serial output includes free internal heap
-and largest free block sizes before and after the connection attempt.
+If the Hub HTTPS connection fails, serial output includes the attempt duration,
+transport bytes received, and internal heap sizes before the attempt and after
+cleanup, along with whether TCP connected. It also logs the polling task's
+stack low-water mark.
+The Hub TCP receive buffer is allocated before the TLS handshake to reduce
+failures caused by heap fragmentation during the handshake.
+Automatic Edgent core-dump upload is disabled because its additional TLS
+client can exhaust memory and cause a reboot loop. A crash dump remains on
+the device for inspection via the Edgent console. This also disables Edgent's
+startup metadata and firmware-update event; the Orb still sends its firmware
+version on V15. The project wraps Arduino-ESP32's DNS cache clearing with the
+lwIP core lock to prevent an assertion while SNTP is active.
 
 The pin defaults and SPI clock are in `firmware/config/config.system.h`.
 LVGL settings are in `platformio.ini`. Display initialization, the LVGL UI,

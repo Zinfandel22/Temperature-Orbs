@@ -19,7 +19,9 @@
 #error "Remove BLYNK_AUTH_TOKEN from BlynkSettings.h; Blynk app provisioning supplies it."
 #endif
 
-#define BLYNK_FIRMWARE_VERSION "0.1.0"
+#ifndef BLYNK_FIRMWARE_VERSION
+#error "Define BLYNK_FIRMWARE_VERSION in BlynkSettings.h."
+#endif
 #define BLYNK_PRINT Serial
 #include <BlynkEdgent.h>
 #include "BoardConfig.h"
@@ -30,6 +32,7 @@
 #include "Interaction.h"
 #include "HubData.h"
 #include "OrbData.h"
+#include "StartupAnimation.h"
 #include <ArduinoHttpClient.h>
 #include <ESP_SSLClient.h>
 #include <OneButton.h>
@@ -43,6 +46,9 @@ namespace {
 constexpr size_t displayCount = 5;
 constexpr size_t drawBufferLines = 5;
 constexpr uint32_t syncIntervalMs = 10000;
+constexpr uint32_t hubPollTaskStackBytes = 11264;
+extern const uint8_t startupLogoStart[] asm("_binary_firmware_assets_startup_logo_bin_start");
+extern const uint8_t startupLogoEnd[] asm("_binary_firmware_assets_startup_logo_bin_end");
 int displayPins[displayCount] = {
     SCREEN_1_CS, SCREEN_2_CS, SCREEN_3_CS, SCREEN_4_CS, SCREEN_5_CS
 };
@@ -64,9 +70,17 @@ struct OrbDisplay {
 };
 
 OrbDisplay orbs[displayCount];
+lv_obj_t* startupLayers[displayCount] = {};
+lv_obj_t* startupImages[displayCount] = {};
+lv_img_dsc_t startupLogo = {};
+bool startupAnimationActive = false;
+bool startupAnimationStarted = false;
+uint32_t startupAnimationStartMs = 0;
+uint32_t startupAnimationFrameMs = 0;
 NodeAge nodeAges[displayCount - 1];
 bool edgentStarted = false;
 bool wasBlynkConnected = false;
+bool firmwareVersionSent = false;
 bool timeConfigured = false;
 bool timeWarningLogged = false;
 bool hubUpdatePending = false;
@@ -90,6 +104,8 @@ TaskHandle_t hubPollTask = nullptr;
 portMUX_TYPE hubTokenMux = portMUX_INITIALIZER_UNLOCKED;
 char hubToken[33] = {};
 uint32_t hubTokenGeneration = 0;
+OneButton leftButtonLog;
+OneButton middleButton;
 OneButton rightButton(BUTTON_RIGHT_PIN, false);
 
 bool validHubServer() {
@@ -105,7 +121,50 @@ bool validHubServer() {
     return true;
 }
 
-bool requestHub(HttpClient& http, const char* endpoint, const char* token) {
+class HubTransport : public WiFiClient {
+public:
+    using WiFiClient::connect;
+    using WiFiClient::read;
+
+    int connect(const char* host, uint16_t port) override {
+        attempted = true;
+        connectedToServer = WiFiClient::connect(host, port) > 0;
+        if (!connectedToServer) return 0;
+
+        // NetworkClient allocates its receive buffer lazily on the first peek or read.
+        WiFiClient::peek();
+        if (!WiFiClient::connected()) {
+            Serial.println("Hub TCP receive buffer initialization failed or connection closed");
+            return 0;
+        }
+        return 1;
+    }
+
+    int available() override {
+        const int count = WiFiClient::available();
+        // ESP_SSLClient otherwise busy-waits without letting the idle task run.
+        if (count == 0) vTaskDelay(1);
+        return count;
+    }
+
+    int read(uint8_t* buffer, size_t size) override {
+        const int count = WiFiClient::read(buffer, size);
+        if (count > 0) receivedBytes += static_cast<size_t>(count);
+        return count;
+    }
+
+    void resetDiagnostics() {
+        attempted = false;
+        connectedToServer = false;
+        receivedBytes = 0;
+    }
+
+    bool attempted = false;
+    bool connectedToServer = false;
+    size_t receivedBytes = 0;
+};
+
+bool requestHub(HttpClient& http, HubTransport& transport, const char* endpoint, const char* token) {
     http.setHttpResponseTimeout(5000);
     http.setTimeout(5000);
     String path = "/external/api/";
@@ -115,14 +174,23 @@ bool requestHub(HttpClient& http, const char* endpoint, const char* token) {
     constexpr uint32_t heapCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     const size_t freeBefore = heap_caps_get_free_size(heapCaps);
     const size_t largestBefore = heap_caps_get_largest_free_block(heapCaps);
+    transport.resetDiagnostics();
+    const uint32_t started = millis();
     const int requestResult = http.get(path);
     if (requestResult != 0) {
         Serial.printf("Hub %s HTTPS connection failed (%d)\n", endpoint, requestResult);
-        Serial.printf("Internal heap before HTTPS: %u bytes free, %u largest block; after: %u free, %u largest block\n",
+        Serial.println(!transport.attempted ? "Hub TCP connection was not attempted" :
+                       transport.connectedToServer ? "Hub TCP connected; TLS setup or handshake failed" :
+                       "Hub TCP connection failed (DNS, network, or server)");
+        Serial.printf("Hub connection attempt: %lu ms, %u transport bytes received\n",
+                      static_cast<unsigned long>(uint32_t(millis() - started)),
+                      static_cast<unsigned>(transport.receivedBytes));
+        http.stop();
+        transport.stop();
+        Serial.printf("Internal heap before HTTPS: %u bytes free, %u largest block; after cleanup: %u free, %u largest block\n",
                       static_cast<unsigned>(freeBefore), static_cast<unsigned>(largestBefore),
                       static_cast<unsigned>(heap_caps_get_free_size(heapCaps)),
                       static_cast<unsigned>(heap_caps_get_largest_free_block(heapCaps)));
-        http.stop();
         return false;
     }
     const int status = http.responseStatusCode();
@@ -142,8 +210,8 @@ bool requestHub(HttpClient& http, const char* endpoint, const char* token) {
     return true;
 }
 
-bool fetchHubReadings(HttpClient& http, HubReadings& readings, const char* token) {
-    if (!requestHub(http, "getAll", token)) return false;
+bool fetchHubReadings(HttpClient& http, HubTransport& transport, HubReadings& readings, const char* token) {
+    if (!requestHub(http, transport, "getAll", token)) return false;
     JsonDocument filter;
     for (uint8_t pin : hubDataPins) {
         char key[5];
@@ -164,8 +232,8 @@ bool fetchHubReadings(HttpClient& http, HubReadings& readings, const char* token
     return true;
 }
 
-HubConnection fetchHubConnection(HttpClient& http, const char* token) {
-    if (!requestHub(http, "isHardwareConnected", token)) return HubConnection::Unknown;
+HubConnection fetchHubConnection(HttpClient& http, HubTransport& transport, const char* token) {
+    if (!requestHub(http, transport, "isHardwareConnected", token)) return HubConnection::Unknown;
     JsonDocument document;
     const DeserializationError error = deserializeJson(document, http);
     http.stop();
@@ -179,7 +247,7 @@ HubConnection fetchHubConnection(HttpClient& http, const char* token) {
 }
 
 void fetchHubPoll(HubPollResult& result, const char* token) {
-    WiFiClient transport;
+    HubTransport transport;
     bssl::X509List trustAnchors;
     if (!trustAnchors.append(ROOT_CA_CERT) || trustAnchors.getCount() == 0) {
         Serial.println("Failed to load Hub HTTPS trust anchors");
@@ -196,8 +264,10 @@ void fetchHubPoll(HubPollResult& result, const char* token) {
         return;
     }
     HttpClient http(network, HUB_BLYNK_SERVER, 443);
-    result.success = fetchHubReadings(http, result.readings, token);
-    result.connection = fetchHubConnection(http, token);
+    result.success = fetchHubReadings(http, transport, result.readings, token);
+    result.connection = fetchHubConnection(http, transport, token);
+    Serial.printf("Hub polling task stack low-water mark: %u bytes free\n",
+                  static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
 }
 
 void pollHubTask(void*) {
@@ -594,8 +664,8 @@ void updateReading(uint16_t pin, const char* text, HubConnection connection) {
 
 void initializeDisplays() {
     for (int pin : displayPins) {
-        digitalWrite(pin, HIGH);
         pinMode(pin, OUTPUT);
+        digitalWrite(pin, HIGH);
     }
 
     // Reset is shared, so initialize all controllers together exactly once.
@@ -653,6 +723,88 @@ void initializeDisplays() {
         if (i != 0) setStatusLabel(orb.status, "Unknown");
     }
 }
+
+void clearStartupAnimation() {
+    for (size_t i = 0; i < displayCount; ++i) {
+        if (startupLayers[i]) lv_obj_del(startupLayers[i]);
+        startupLayers[i] = nullptr;
+        startupImages[i] = nullptr;
+    }
+    startupAnimationActive = false;
+}
+
+void initializeStartupAnimation() {
+    const uintptr_t start = reinterpret_cast<uintptr_t>(startupLogoStart);
+    const uintptr_t end = reinterpret_cast<uintptr_t>(startupLogoEnd);
+    if (end < start || end - start < 4) {
+        Serial.println("Invalid startup logo: missing image data");
+        return;
+    }
+    const uint16_t width = startupLogoStart[0] | (uint16_t(startupLogoStart[1]) << 8);
+    const uint16_t height = startupLogoStart[2] | (uint16_t(startupLogoStart[3]) << 8);
+    const size_t dataSize = end - start - 4;
+    if (!width || !height || width > 2047 || height > 2047 ||
+        dataSize != 64 + size_t((width + 1) / 2) * height) {
+        Serial.println("Invalid startup logo: dimensions or data size");
+        return;
+    }
+    startupLogo.header.cf = LV_IMG_CF_INDEXED_4BIT;
+    startupLogo.header.w = width;
+    startupLogo.header.h = height;
+    startupLogo.data_size = dataSize;
+    startupLogo.data = startupLogoStart + 4;
+
+    for (size_t i = 0; i < displayCount; ++i) {
+        startupLayers[i] = lv_obj_create(orbs[i].screen);
+        if (!startupLayers[i]) {
+            Serial.println("Failed to create startup animation layer");
+            clearStartupAnimation();
+            return;
+        }
+        lv_obj_set_size(startupLayers[i], TFT_WIDTH, TFT_HEIGHT);
+        lv_obj_set_pos(startupLayers[i], 0, 0);
+        lv_obj_set_style_pad_all(startupLayers[i], 0, 0);
+        lv_obj_set_style_border_width(startupLayers[i], 0, 0);
+        lv_obj_set_style_radius(startupLayers[i], 0, 0);
+        lv_obj_set_style_bg_color(startupLayers[i], lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(startupLayers[i], LV_OPA_COVER, 0);
+        lv_obj_clear_flag(startupLayers[i], LV_OBJ_FLAG_SCROLLABLE);
+        startupImages[i] = lv_img_create(startupLayers[i]);
+        if (!startupImages[i]) {
+            Serial.println("Failed to create startup logo");
+            clearStartupAnimation();
+            return;
+        }
+        lv_img_set_src(startupImages[i], &startupLogo);
+        lv_obj_set_pos(startupImages[i],
+                       startupLogoX(0, width, TFT_WIDTH, i, displayCount),
+                       (TFT_HEIGHT - int32_t(height)) / 2);
+    }
+    startupAnimationActive = true;
+}
+
+void serviceStartupAnimation() {
+    if (!startupAnimationActive) return;
+    const uint32_t now = millis();
+    if (!startupAnimationStarted) {
+        startupAnimationStarted = true;
+        startupAnimationStartMs = now;
+        startupAnimationFrameMs = now;
+        return;
+    }
+    const uint32_t elapsed = now - startupAnimationStartMs;
+    if (elapsed >= startupAnimationDurationMs) {
+        clearStartupAnimation();
+        return;
+    }
+    if (uint32_t(now - startupAnimationFrameMs) < 33) return;
+    startupAnimationFrameMs = now;
+    for (size_t i = 0; i < displayCount; ++i) {
+        lv_obj_set_x(startupImages[i],
+                     startupLogoX(elapsed, startupLogo.header.w, TFT_WIDTH, i, displayCount));
+    }
+}
+
 void serviceDisplay() {
     const char* status;
     switch (BlynkEdgent.getState()) {
@@ -673,6 +825,15 @@ void serviceDisplay() {
 
 BLYNK_CONNECTED() {
     Serial.println("Blynk connected");
+    if (!firmwareVersionSent) {
+        Blynk.virtualWrite(V15, BLYNK_FIRMWARE_VERSION);
+        if (Blynk.connected()) {
+            firmwareVersionSent = true;
+            Serial.printf("Firmware version sent on V15: %s\n", BLYNK_FIRMWARE_VERSION);
+        } else {
+            Serial.println("Firmware version V15 write interrupted; will retry after reconnect");
+        }
+    }
     hubTokenConfirmed = false;
     hubPollStatus.onConnected();
     Blynk.syncVirtual(V101);
@@ -686,15 +847,30 @@ BLYNK_WRITE_DEFAULT() {}
 
 void setup() {
     Serial.begin(115200);
+    Serial.printf("Firmware version: %s\n", BLYNK_FIRMWARE_VERSION);
     initializeDisplays();
+    initializeStartupAnimation();
     lv_timer_handler();
 
+    leftButtonLog.setup(BUTTON_LEFT_PIN, BUTTON_MODE, false);
+    leftButtonLog.attachPress([]() {
+        Serial.printf("Left button pressed (GPIO %d)\n", BUTTON_LEFT_PIN);
+    });
+    middleButton.setup(BUTTON_MIDDLE_PIN, BUTTON_MODE, false);
+    middleButton.attachPress([]() {
+        Serial.printf("Middle button pressed (GPIO %d)\n", BUTTON_MIDDLE_PIN);
+    });
     pinMode(BUTTON_RIGHT_PIN, BUTTON_MODE);
+    rightButton.attachPress([]() {
+        Serial.printf("Right button pressed (GPIO %d)\n", BUTTON_RIGHT_PIN);
+    });
     rightButton.setPressMs(BUTTON_MEDIUM_PRESS_TIME);
     rightButton.attachClick([]() {
         if (hubPollTask) {
-            Serial.println("Right button pressed: polling Hub immediately");
+            Serial.println("Right button click: polling Hub immediately");
             xTaskNotifyGive(hubPollTask);
+        } else {
+            Serial.println("Hub poll unavailable: polling task not running");
         }
     });
 
@@ -706,7 +882,7 @@ void setup() {
         lv_label_set_text(orbs[0].contact, "Set Hub token");
         lv_obj_set_style_text_color(orbs[0].contact, lv_color_hex(0xffa500), 0);
         hubResults = xQueueCreate(1, sizeof(HubPollResult));
-        if (!hubResults || xTaskCreate(pollHubTask, "HubPoll", 12288, nullptr, 1, &hubPollTask) != pdPASS) {
+        if (!hubResults || xTaskCreate(pollHubTask, "HubPoll", hubPollTaskStackBytes, nullptr, 1, &hubPollTask) != pdPASS) {
             Serial.println("Failed to start Hub polling task");
             lv_label_set_text(orbs[0].contact, "Hub poll error");
         }
@@ -720,6 +896,10 @@ void setup() {
     }
     BlynkEdgent.setConfigTimeout(10 * 60);
     BlynkEdgent.setConfigSkipLimit(0);
+    BlynkEdgent.onStartupConnection(nullptr);
+    if (systemCoreDumpSize()) {
+        Serial.println("Core dump retained; automatic Edgent upload is disabled");
+    }
     interaction.begin();
     BlynkEdgent.onStateChange([]() {
         BLYNK_LOG("State: %s", BlynkEdgent.getStateName());
@@ -736,6 +916,8 @@ void setup() {
 }
 
 void loop() {
+    leftButtonLog.tick();
+    middleButton.tick();
     rightButton.tick();
     if (edgentStarted) {
         BlynkEdgent.run();
@@ -757,6 +939,7 @@ void loop() {
     }
     serviceHubPollStatus();
     serviceHubMirror();
+    serviceStartupAnimation();
     lv_timer_handler();
     delay(5);
 }

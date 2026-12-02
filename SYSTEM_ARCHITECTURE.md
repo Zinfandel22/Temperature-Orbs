@@ -126,10 +126,11 @@ the Hub can report an unavailable numeric value.
 | Orb-device pin | Type | Direction | Purpose |
 | --- | --- | --- | --- |
 | V0-V14, V20-V23, V30-V33 | Same as Hub | Orb to dashboard | Mirrored Hub values |
+| V15 | String | Orb to dashboard | Orb firmware version, sent once after boot |
 | V101 | String | Dashboard to Orb | Hub device auth token |
 | V99 | String | Orb to dashboard | `Online` or `Offline` Hub-data polling status |
 
-Both V99 and V101 belong to the **Orb device**, not the Hub device. Configure
+V15, V99, and V101 belong to the **Orb device**, not the Hub device. Configure
 them in the Orb device's template and dashboard. Refer to the Hub project's
 README for node wiring, pairing, Hub controls, and Hub datastream setup.
 

@@ -1,4 +1,5 @@
 #include "OrbData.h"
+#include "StartupAnimation.h"
 #include <assert.h>
 #include <stdlib.h>
 
@@ -19,6 +20,11 @@ constexpr bool allNodeMappings() {
 }
 
 static_assert(allNodeMappings(), "all node datastreams");
+static_assert(startupLogoX(0, 482, 240, 4, 5) == 240, "logo begins off the right edge");
+static_assert(startupLogoX(5000, 482, 240, 0, 5) == 359, "logo halfway across the display strip");
+static_assert(startupLogoX(5000, 482, 240, 1, 5) == 119, "adjacent displays share one coordinate system");
+static_assert(startupLogoX(10000, 482, 240, 0, 5) == -482, "logo exits the first display at ten seconds");
+static_assert(startupLogoX(11000, 482, 240, 0, 5) == -482, "logo position is capped after ten seconds");
 static_assert(hasMapping(8, 0, OrbField::Temperature), "hub temperature");
 static_assert(hasMapping(9, 0, OrbField::Humidity), "hub humidity");
 static_assert(hasMapping(14, 0, OrbField::LastContact), "hub contact");
