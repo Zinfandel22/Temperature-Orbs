@@ -15,6 +15,21 @@ constexpr uint8_t hubDataPins[] = {
 constexpr size_t hubDataPinCount = sizeof(hubDataPins) / sizeof(hubDataPins[0]);
 constexpr size_t hubDataValueSize = 64;
 
+enum class HubConnection {
+    Unknown,
+    Online,
+    Offline
+};
+
+constexpr NodeStatus effectiveNodeStatus(HubConnection hub, NodeStatus node) {
+    return hub == HubConnection::Offline ? NodeStatus::Offline : node;
+}
+
+inline HubConnection decodeHubConnection(JsonVariantConst value) {
+    if (!value.is<bool>()) return HubConnection::Unknown;
+    return value.as<bool>() ? HubConnection::Online : HubConnection::Offline;
+}
+
 struct HubReadings {
     char values[hubDataPinCount][hubDataValueSize];
     uint32_t present;

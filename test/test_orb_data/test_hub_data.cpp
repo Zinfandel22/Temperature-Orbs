@@ -1,6 +1,19 @@
 #include "HubData.h"
 #include <assert.h>
 
+static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Online) == NodeStatus::Offline,
+              "offline Hub overrides online node");
+static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Unknown) == NodeStatus::Offline,
+              "offline Hub overrides missing node status");
+static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Online) == NodeStatus::Online,
+              "online Hub restores node status");
+static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Offline) == NodeStatus::Offline,
+              "online Hub preserves offline node");
+static_assert(effectiveNodeStatus(HubConnection::Unknown, NodeStatus::Online) == NodeStatus::Online,
+              "unknown Hub preserves node status");
+static_assert(effectiveNodeStatus(HubConnection::Unknown, NodeStatus::Unknown) == NodeStatus::Unknown,
+              "failed polls remain unknown when Hub state is unknown");
+
 static size_t indexForPin(uint8_t pin) {
     for (size_t i = 0; i < hubDataPinCount; ++i) {
         if (hubDataPins[i] == pin) return i;
@@ -11,6 +24,17 @@ static size_t indexForPin(uint8_t pin) {
 
 int main() {
     JsonDocument document;
+    assert(!deserializeJson(document, "true"));
+    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Online);
+    assert(!deserializeJson(document, "false"));
+    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Offline);
+    assert(!deserializeJson(document, R"("true")"));
+    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Unknown);
+    assert(!deserializeJson(document, "null"));
+    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Unknown);
+    assert(!deserializeJson(document, R"({"error":"invalid token"})"));
+    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Unknown);
+    document.clear();
     assert(!deserializeJson(document, R"({"v0":0,"v8":32.5,"v10":"OFFLINE 01:30","v14":"10:05 PM","v20":3.75,"v30":9})"));
     HubReadings readings = {};
     assert(decodeHubReadings(document.as<JsonObjectConst>(), readings));
