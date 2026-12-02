@@ -20,7 +20,8 @@ struct OrbPin {
 enum class NodeStatus {
     Unknown,
     Online,
-    Offline
+    Offline,
+    Stale
 };
 
 class HubPollStatus {
@@ -83,6 +84,20 @@ constexpr bool isContactClockTime(const char* text) {
 
 constexpr NodeStatus nodeStatusFromContact(const char* text) {
     if (isContactTime(text) || isContactClockTime(text)) return NodeStatus::Online;
+    if (text[0] == 'S') {
+        const char stale[] = "STALE";
+        unsigned i = 0;
+        for (; stale[i]; ++i) {
+            if (text[i] != stale[i]) return NodeStatus::Unknown;
+        }
+        if (text[i] == '\0') return NodeStatus::Stale;
+        if (text[i] != ' ') return NodeStatus::Unknown;
+        const char* time = text + i + 1;
+        const bool noTime = time[0] == '-' && time[1] == '-' && time[2] == ':' &&
+                            time[3] == '-' && time[4] == '-' && time[5] == '\0';
+        return noTime || isContactTime(time) || isContactClockTime(time) ?
+               NodeStatus::Stale : NodeStatus::Unknown;
+    }
     const char online[] = "ONLINE ";
     const char offline[] = "OFFLINE ";
     const bool isOnline = text[0] == 'O' && text[1] == 'N';

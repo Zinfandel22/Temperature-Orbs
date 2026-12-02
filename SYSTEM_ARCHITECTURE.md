@@ -42,7 +42,7 @@ No Blynk device-to-device forwarding automation is required.
 
 - Each Seeed Studio XIAO ESP32-S3 node reads an SHT40 sensor and battery
   voltage, sends its node ID and readings over ESP-NOW, and sleeps for
-  approximately 30 minutes from the start of deep sleep.
+  approximately 10 minutes from the start of deep sleep.
 - A node pairs with the Hub during an open pairing window and stores its
   Hub MAC address and Wi-Fi channel. ESP-NOW uses the radio but the nodes
   do not join the Hub's Wi-Fi network. Both ends must use the same channel.
@@ -67,8 +67,9 @@ shared timestamp; they **do not** combine the writes into a single HTTPS
 batch request. Demo mode publishes simulated values every 30 seconds; they
 are not real sensor readings or node status.
 
-The Hub calculates node offline status after 90 minutes without a report
-and sends the `node_offline` event once per offline period. It also emits
+The Hub marks a node `STALE` after 30 minutes without a report and sends the
+`node_offline` event once until that node reports again. Restored readings
+are also marked `STALE` until a new report arrives. The Hub also emits
 `low_battery` for reported voltages above 2.50 V and below 3.40 V.
 Dashboard controls V40, V41, and V100 respectively request node pairing
 reset, open a pairing window, and enable or disable demo mode.
@@ -156,13 +157,16 @@ README for node wiring, pairing, Hub controls, and Hub datastream setup.
   the Hub is confirmed offline, in which case they show `Offline`.
   A response missing expected values is marked incomplete; old values may
   remain visible. Successful polling alone does not establish freshness.
-- **Node contacts:** The Hub sends `--:--` before a valid contact time, an
-  unprefixed 12-hour time for an online node, or `OFFLINE` plus the time
-  after a timeout. The Orb displays `Age HH:MM`, recalculated on each poll,
-  and shows `--:--` after 90 minutes or when contact is offline or unknown.
-  It recognizes unprefixed and prefixed 12-hour times and legacy elapsed
-  times. Clock times have minute precision and no date: the 90-minute cutoff
-  can be up to a minute early, and old saved online times can appear recent
+- **Node contacts:** The Hub sends `--:--` before a valid contact time,
+  `ONLINE` plus the contact time for a recent report, or `STALE` plus the
+  time for an old or restored report. The time can be `--:--` if the Hub
+  had not synchronized its clock; `ONLINE --:--` shows `Unknown` on the Orb.
+  The Orb also accepts `STALE` alone and legacy `OFFLINE` values. It displays
+  `Age HH:MM`, recalculated on each
+  poll, and shows `--:--` after 90 minutes or when contact is stale,
+  offline, or unknown. It recognizes unprefixed and prefixed 12-hour times
+  and legacy elapsed times. Clock times have minute precision and no date:
+  the 90-minute cutoff can be up to a minute early, and old saved online times can appear recent
   after an Orb restart. Missing or unrecognized status shows `Unknown`.
 - **Clock:** The Hub and Orb synchronize time over the internet. A Hub
   reading received before clock synchronization can have `--:--` until a

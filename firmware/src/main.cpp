@@ -281,7 +281,7 @@ void flushDisplay(lv_disp_drv_t* driver, const lv_area_t* area, lv_color_t* pixe
 void setStatusLabel(lv_obj_t* label, const char* status) {
     lv_color_t color = lv_color_white();
     if (strcmp(status, "Online") == 0) color = lv_color_hex(0x00ff00);
-    else if (strcmp(status, "Offline") == 0) color = lv_color_hex(0xffa500);
+    else if (strcmp(status, "Offline") == 0 || strcmp(status, "Stale") == 0) color = lv_color_hex(0xffa500);
     else if (strcmp(status, "Unknown") == 0) color = lv_color_hex(0xff0000);
     lv_label_set_text(label, status);
     lv_obj_set_style_text_color(label, color, 0);
@@ -298,6 +298,7 @@ const char* nodeStatusText(NodeStatus status) {
     switch (status) {
     case NodeStatus::Online: return "Online";
     case NodeStatus::Offline: return "Offline";
+    case NodeStatus::Stale: return "Stale";
     case NodeStatus::Unknown:
     default: return "Unknown";
     }

@@ -74,6 +74,14 @@ static_assert(nodeStatusFromContact("ONLINE 10:06 PM") == NodeStatus::Online, "o
 static_assert(nodeStatusFromContact("ONLINE 1:05 AM") == NodeStatus::Online, "single-digit hour");
 static_assert(nodeStatusFromContact("10:06 PM") == NodeStatus::Online, "unprefixed Hub time");
 static_assert(nodeStatusFromContact("OFFLINE 12:00 AM") == NodeStatus::Offline, "offline clock time");
+static_assert(nodeStatusFromContact("STALE") == NodeStatus::Stale, "stale without a time");
+static_assert(nodeStatusFromContact("STALE 01:07 PM") == NodeStatus::Stale, "stale clock time");
+static_assert(nodeStatusFromContact("STALE 01:30") == NodeStatus::Stale, "stale elapsed time");
+static_assert(nodeStatusFromContact("STALE --:--") == NodeStatus::Stale, "stale unsynchronized time");
+static_assert(nodeStatusFromContact("STALE bad") == NodeStatus::Unknown, "invalid stale time");
+static_assert(nodeStatusFromContact("STALE 01:07 PM extra") == NodeStatus::Unknown, "extra stale suffix");
+static_assert(nodeStatusFromContact("STALE ") == NodeStatus::Unknown, "empty stale time");
+static_assert(nodeStatusFromContact("STALEST") == NodeStatus::Unknown, "invalid stale prefix");
 static_assert(nodeStatusFromContact("ONLINE 00:06 PM") == NodeStatus::Unknown, "invalid clock hour");
 static_assert(nodeStatusFromContact("ONLINE 13:06 PM") == NodeStatus::Unknown, "invalid clock hour");
 static_assert(nodeStatusFromContact("ONLINE 10:60 PM") == NodeStatus::Unknown, "invalid clock minutes");
@@ -113,6 +121,8 @@ int main() {
     assert(age.minutes(now + 24 * 60 * 60) == -1);
     age.update("12:19 AM", now);
     assert(age.minutes(now) == 1);
+    age.update("STALE 12:19 AM", now);
+    assert(age.minutes(now) == -1);
     age.update("OFFLINE 12:19 AM", now);
     assert(age.minutes(now) == -1);
     age.update("--:--", now);

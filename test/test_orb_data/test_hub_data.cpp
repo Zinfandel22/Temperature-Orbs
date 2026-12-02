@@ -5,6 +5,10 @@ static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Online) ==
               "offline Hub overrides online node");
 static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Unknown) == NodeStatus::Offline,
               "offline Hub overrides missing node status");
+static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Stale) == NodeStatus::Offline,
+              "offline Hub overrides stale node");
+static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Stale) == NodeStatus::Stale,
+              "online Hub preserves stale node");
 static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Online) == NodeStatus::Online,
               "online Hub restores node status");
 static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Offline) == NodeStatus::Offline,

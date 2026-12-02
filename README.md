@@ -58,12 +58,13 @@ synchronized. V14 is not displayed on Orb 1.
 
 V10-V13 provide node status and contact time. Node screens show `Age HH:MM`,
 the elapsed time since the last report, recalculated on each Hub poll.
-At 90 minutes, or when contact is unavailable or marked offline, age shows
+At 90 minutes, or when contact is unavailable, stale, or marked offline, age shows
 `--:--`. The Hub supplies contact times only to the minute, so the age and
 timeout can be up to one minute early. The Orb accepts unprefixed or `ONLINE`
-12-hour clock times, as well as legacy elapsed `HH:MM` values. `OFFLINE`
-indicates an offline node; missing, `--:--`, and unrecognized values show
-`Unknown`. Unrecognized contact values are logged to the serial monitor.
+12-hour clock times, as well as legacy elapsed `HH:MM` values. `STALE`
+with a contact time or `--:--` (or `STALE` alone) shows `Stale`; `OFFLINE`
+indicates an offline node. Missing, `--:--`, `ONLINE --:--`, and unrecognized
+values show `Unknown`. Unrecognized contact values are logged to the serial monitor.
 Because clock times do not contain a date, an old saved online value can be
 mistaken for a recent contact after an Orb restart; the age is otherwise
 tracked across polls without wrapping at midnight.
@@ -73,7 +74,7 @@ longer reported offline, Node statuses follow the received contact values.
 If a Hub data request fails, Node statuses show `Unknown` unless the Hub is
 confirmed offline. A successful request can still return old values if
 the Hub stops updating Blynk; the HTTPS response contains no source timestamps.
-`Online` is green, `Offline` orange, and `Unknown` red;
+`Online` is green, `Offline` and `Stale` orange, and `Unknown` red;
 other connection messages are white. Node screens show battery percentage in
 red below 10%, and white at 10% or above. Battery voltage is mirrored to
 V20-V23 but is not displayed.
