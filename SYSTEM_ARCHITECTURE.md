@@ -21,7 +21,7 @@ flowchart LR
     H -->|"Wi-Fi + Blynk connection<br/>sensor values and events"| BH
     D -->|"Hub controls"| BH
     BH -->|"Control commands"| H
-    BH -->|"HTTPS getAll with Hub token<br/>saved readings"| O
+    BH -->|"HTTPS getAll + isHardwareConnected<br/>with Hub token"| O
     D -->|"Orb V101: Hub token"| BO
     BO -->|"Blynk sync: V101"| O
     O -->|"Blynk write: mirrored readings<br/>and V99 polling status"| BO
@@ -86,8 +86,9 @@ fetch the Hub's saved datastreams.
    memory; it is not compiled into the firmware or saved by the Orb
    application across restarts.
 2. With a valid token, Wi-Fi, and synchronized internet time, the Orb sends
-   one HTTPS `getAll` request for the Hub's saved values. It waits 10 seconds
-   after each request before the next poll. Polling is performed in a
+   HTTPS `getAll` and `isHardwareConnected` requests for the Hub's saved
+   values and connection status. It waits 10 seconds after each polling
+   cycle before the next poll. Polling is performed in a
    separate task, and results are passed to the display loop.
 3. The Orb updates its displays and writes changed Hub values to the same
    pins on its own device, at most four writes per second. Only values that
@@ -134,7 +135,13 @@ README for node wiring, pairing, Hub controls, and Hub datastream setup.
 ## Status, freshness, and failures
 
 - **Orb 1 connection:** Its status label indicates the Orb's own
-  Wi-Fi/Blynk connection, not the Hub's connection.
+  Wi-Fi/Blynk connection. A separate `Hub: Online/Offline/Unknown` label
+  shows the Hub connection reported by Blynk; request errors or unavailable
+  Wi-Fi show `Unknown`. Being connected does not prove the Hub is publishing
+  fresh data. Blynk may take time to detect a disconnected device.
+- **Hub offline:** When Blynk reports the Hub offline, all Node screens show
+  `Offline` and `Age --:--`, regardless of saved contact values. Once the Hub
+  is no longer reported offline, Node statuses follow received contact values.
 - **V99:** `Online` means the latest HTTPS request returned at least one
   usable Hub value. `Offline` means polling failed or a valid token is
   unavailable. It is not the Hub's live connection state: Blynk may return
@@ -145,7 +152,8 @@ README for node wiring, pairing, Hub controls, and Hub datastream setup.
   saving time. It is not the time the Hub or node took a measurement. The
   HTTPS response does not provide source timestamps for these values.
 - **Failed or incomplete requests:** Failed polling leaves previous values
-  visible, marks the Hub data stale, and makes node statuses `Unknown`.
+  visible and marks the Hub data stale. Node statuses are `Unknown` unless
+  the Hub is confirmed offline, in which case they show `Offline`.
   A response missing expected values is marked incomplete; old values may
   remain visible. Successful polling alone does not establish freshness.
 - **Node contacts:** The Hub sends `--:--` before a valid contact time, an

@@ -14,10 +14,18 @@ reading still shows the actual temperature outside that range. Readings start
 as placeholders. Orb 1's status line shows this device's Wi-Fi/Blynk
 connection state; `Online` means the Orbs are connected to Blynk. The most
 recent readings remain visible when disconnected and may be stale.
-Each received temperature value is logged to the serial monitor with its
-virtual pin. The Orbs read the Hub device's saved datastream values over
+Orb 1 also shows `Hub: Online`, `Hub: Offline`, or `Hub: Unknown` from
+Blynk's Hub-device connection status. `Unknown` means the status could not
+be checked, not that the Hub is offline. An online Hub may still have stopped
+publishing, so connection status does not guarantee fresh measurements.
+Each received Node dataset is logged to the serial monitor with the Node
+number, connection state, temperature, and virtual pin. The Orbs read the Hub device's saved datastream values over
 HTTPS, starting when Wi-Fi and internet time are available and repeating
-10 seconds after each request. The Orb also mirrors received Hub values to
+10 seconds after each polling cycle. Each cycle requests both the saved data
+and the Hub's connection status, so check the request rate against your Blynk
+plan. Pressing the right button (GPIO 14) immediately wakes the Hub polling
+task and requests fresh saved data and Hub connection status. The normal
+10-second poll cycle resumes after the immediate request. The Orb also mirrors received Hub values to
 the same-numbered datastreams on its own Blynk device: V0-V14, V20-V23, and
 V30-V33. Values are written only when they change, at most four per second;
 pending changes wait for a Blynk connection. Missing or invalid values are not
@@ -29,7 +37,8 @@ datastream: `Online` after a successful request containing usable data, and
 `Offline` after a failed request or while the Hub token is missing or being
 changed. It writes on changes and after a Blynk reconnect. This is not the
 Hub's actual Blynk connection state: saved data may be returned while the
-Hub is offline. If the Orb disconnects from Blynk, the dashboard can show
+Hub is offline. Hub connection status is shown separately on Orb 1. If the
+Orb disconnects from Blynk, the dashboard can show
 the last published status until the Orb reconnects.
 
 Orb 1 shows the local receipt time of the latest successful Hub data request
@@ -58,8 +67,11 @@ indicates an offline node; missing, `--:--`, and unrecognized values show
 Because clock times do not contain a date, an old saved online value can be
 mistaken for a recent contact after an Orb restart; the age is otherwise
 tracked across polls without wrapping at midnight.
-Node statuses become `Unknown` if a Hub request fails and are restored by
-subsequent contact values. A successful request can still return old values if
+When Blynk reports the Hub offline, all Node screens show `Offline` and
+`Age --:--`, even if saved contact values say otherwise. Once the Hub is no
+longer reported offline, Node statuses follow the received contact values.
+If a Hub data request fails, Node statuses show `Unknown` unless the Hub is
+confirmed offline. A successful request can still return old values if
 the Hub stops updating Blynk; the HTTPS response contains no source timestamps.
 `Online` is green, `Offline` orange, and `Unknown` red;
 other connection messages are white. Node screens show battery percentage in

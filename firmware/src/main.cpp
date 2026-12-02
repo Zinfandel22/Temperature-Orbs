@@ -32,6 +32,7 @@
 #include "OrbData.h"
 #include <ArduinoHttpClient.h>
 #include <ESP_SSLClient.h>
+#include <OneButton.h>
 #include <TFT_eSPI.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -58,6 +59,7 @@ struct OrbDisplay {
     lv_obj_t* battery;
     lv_obj_t* contact;
     lv_obj_t* status;
+    lv_obj_t* hubConnection;
     int scaleDegrees;
 };
 
@@ -70,6 +72,7 @@ bool timeWarningLogged = false;
 bool hubUpdatePending = false;
 HubPollStatus hubPollStatus;
 HubMirror hubMirror;
+HubConnection hubConnection = HubConnection::Unknown;
 bool hubTokenConfirmed = false;
 uint32_t lastMirrorWriteMs = 0;
 uint32_t timeConfigStarted = 0;
@@ -79,6 +82,7 @@ struct HubPollResult {
     HubReadings readings;
     uint32_t tokenGeneration;
     bool success;
+    HubConnection connection;
 };
 
 QueueHandle_t hubResults = nullptr;
@@ -86,6 +90,7 @@ TaskHandle_t hubPollTask = nullptr;
 portMUX_TYPE hubTokenMux = portMUX_INITIALIZER_UNLOCKED;
 char hubToken[33] = {};
 uint32_t hubTokenGeneration = 0;
+OneButton rightButton(BUTTON_RIGHT_PIN, false);
 
 bool validHubServer() {
     const char* server = HUB_BLYNK_SERVER;
@@ -100,54 +105,45 @@ bool validHubServer() {
     return true;
 }
 
-bool fetchHubReadings(HubReadings& readings, const char* token) {
-    WiFiClient transport;
-    bssl::X509List trustAnchors;
-    if (!trustAnchors.append(ROOT_CA_CERT) || trustAnchors.getCount() == 0) {
-        Serial.println("Failed to load Hub HTTPS trust anchors");
-        return false;
-    }
-    ESP_SSLClient network;
-    network.setClient(&transport);
-    network.setTrustAnchors(&trustAnchors);
-    network.setBufferSizes(16384, 512);
-    network.setHandshakeTimeout(10);
-    network.setTimeout(5);
-    if (!network.setSSLVersion(BR_TLS12, BR_TLS12)) {
-        Serial.println("Failed to configure Hub HTTPS TLS version");
-        return false;
-    }
-    HttpClient http(network, HUB_BLYNK_SERVER, 443);
+bool requestHub(HttpClient& http, const char* endpoint, const char* token) {
     http.setHttpResponseTimeout(5000);
     http.setTimeout(5000);
-
-    String path = "/external/api/getAll?token=";
+    String path = "/external/api/";
+    path += endpoint;
+    path += "?token=";
     path += token;
     constexpr uint32_t heapCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     const size_t freeBefore = heap_caps_get_free_size(heapCaps);
     const size_t largestBefore = heap_caps_get_largest_free_block(heapCaps);
     const int requestResult = http.get(path);
     if (requestResult != 0) {
-        Serial.printf("Hub HTTPS connection failed (%d)\n", requestResult);
+        Serial.printf("Hub %s HTTPS connection failed (%d)\n", endpoint, requestResult);
         Serial.printf("Internal heap before HTTPS: %u bytes free, %u largest block; after: %u free, %u largest block\n",
                       static_cast<unsigned>(freeBefore), static_cast<unsigned>(largestBefore),
                       static_cast<unsigned>(heap_caps_get_free_size(heapCaps)),
                       static_cast<unsigned>(heap_caps_get_largest_free_block(heapCaps)));
+        http.stop();
         return false;
     }
     const int status = http.responseStatusCode();
     if (status != 200) {
-        Serial.printf("Hub HTTPS request failed (status %d); check token and server region\n", status);
+        Serial.printf("Hub %s HTTPS request failed (status %d); check token and server region\n",
+                      endpoint, status);
         http.stop();
         return false;
     }
     const int headers = http.skipResponseHeaders();
     if (headers != 0) {
-        Serial.printf("Hub HTTPS response headers failed (%d)\n", headers);
+        Serial.printf("Hub %s HTTPS response headers failed (%d)\n", endpoint, headers);
         http.stop();
         return false;
     }
 
+    return true;
+}
+
+bool fetchHubReadings(HttpClient& http, HubReadings& readings, const char* token) {
+    if (!requestHub(http, "getAll", token)) return false;
     JsonDocument filter;
     for (uint8_t pin : hubDataPins) {
         char key[5];
@@ -168,6 +164,42 @@ bool fetchHubReadings(HubReadings& readings, const char* token) {
     return true;
 }
 
+HubConnection fetchHubConnection(HttpClient& http, const char* token) {
+    if (!requestHub(http, "isHardwareConnected", token)) return HubConnection::Unknown;
+    JsonDocument document;
+    const DeserializationError error = deserializeJson(document, http);
+    http.stop();
+    const HubConnection connection = error ? HubConnection::Unknown :
+                                     decodeHubConnection(document.as<JsonVariantConst>());
+    if (connection == HubConnection::Unknown) {
+        Serial.printf("Invalid Hub connection response: %s\n",
+                      error ? error.c_str() : "expected boolean");
+    }
+    return connection;
+}
+
+void fetchHubPoll(HubPollResult& result, const char* token) {
+    WiFiClient transport;
+    bssl::X509List trustAnchors;
+    if (!trustAnchors.append(ROOT_CA_CERT) || trustAnchors.getCount() == 0) {
+        Serial.println("Failed to load Hub HTTPS trust anchors");
+        return;
+    }
+    ESP_SSLClient network;
+    network.setClient(&transport);
+    network.setTrustAnchors(&trustAnchors);
+    network.setBufferSizes(16384, 512);
+    network.setHandshakeTimeout(10);
+    network.setTimeout(5);
+    if (!network.setSSLVersion(BR_TLS12, BR_TLS12)) {
+        Serial.println("Failed to configure Hub HTTPS TLS version");
+        return;
+    }
+    HttpClient http(network, HUB_BLYNK_SERVER, 443);
+    result.success = fetchHubReadings(http, result.readings, token);
+    result.connection = fetchHubConnection(http, token);
+}
+
 void pollHubTask(void*) {
     for (;;) {
         char token[sizeof(hubToken)];
@@ -185,7 +217,7 @@ void pollHubTask(void*) {
         } else if (time(nullptr) < 1577836800) {
             Serial.println("Hub data unavailable: waiting for clock synchronization");
         } else {
-            result.success = fetchHubReadings(result.readings, token);
+            fetchHubPoll(result, token);
         }
         xQueueOverwrite(hubResults, &result);
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(syncIntervalMs));
@@ -255,16 +287,79 @@ void setStatusLabel(lv_obj_t* label, const char* status) {
     lv_obj_set_style_text_color(label, color, 0);
 }
 
-void clearNodeStatuses() {
-    for (size_t i = 1; i < displayCount; ++i) {
-        setStatusLabel(orbs[i].status, "Unknown");
+size_t hubReadingIndex(uint16_t pin) {
+    for (size_t i = 0; i < hubDataPinCount; ++i) {
+        if (hubDataPins[i] == pin) return i;
+    }
+    return hubDataPinCount;
+}
+
+const char* nodeStatusText(NodeStatus status) {
+    switch (status) {
+    case NodeStatus::Online: return "Online";
+    case NodeStatus::Offline: return "Offline";
+    case NodeStatus::Unknown:
+    default: return "Unknown";
     }
 }
 
-void refreshNodeAges() {
+void setNodeStatuses(NodeStatus status) {
+    for (size_t i = 1; i < displayCount; ++i) {
+        setStatusLabel(orbs[i].status, nodeStatusText(status));
+    }
+}
+
+void clearNodeStatuses() {
+    setNodeStatuses(NodeStatus::Unknown);
+}
+
+void printReceivedNodeData(const HubReadings& readings, HubConnection connection) {
+    for (uint8_t node = 1; node <= 4; ++node) {
+        const uint16_t temperaturePin = node - 1;
+        const size_t temperatureIndex = hubReadingIndex(temperaturePin);
+        if (temperatureIndex == hubDataPinCount ||
+            !(readings.present & (uint32_t{1} << temperatureIndex))) continue;
+
+        const uint16_t contactPin = 9 + node;
+        const size_t contactIndex = hubReadingIndex(contactPin);
+        NodeStatus status = NodeStatus::Unknown;
+        if (contactIndex != hubDataPinCount &&
+            (readings.present & (uint32_t{1} << contactIndex))) {
+            status = nodeStatusFromContact(readings.values[contactIndex]);
+        }
+
+        Serial.printf("Node %u | Connection State: %s | Temp: %s F | Virtual Pin: V%u\n",
+                      static_cast<unsigned>(node),
+                      nodeStatusText(effectiveNodeStatus(connection, status)),
+                      readings.values[temperatureIndex],
+                      static_cast<unsigned>(temperaturePin));
+    }
+}
+
+void setHubConnectionLabel(HubConnection connection) {
+    static HubConnection previous = HubConnection::Unknown;
+    static bool initialized = false;
+    hubConnection = connection;
+    if (initialized && connection == previous) return;
+    initialized = true;
+    previous = connection;
+    const char* text = "Hub: Unknown";
+    lv_color_t color = lv_color_hex(0xffa500);
+    if (connection == HubConnection::Online) {
+        text = "Hub: Online";
+        color = lv_color_hex(0x00ff00);
+    } else if (connection == HubConnection::Offline) {
+        text = "Hub: Offline";
+        color = lv_color_hex(0xff0000);
+    }
+    lv_label_set_text(orbs[0].hubConnection, text);
+    lv_obj_set_style_text_color(orbs[0].hubConnection, color, 0);
+}
+
+void refreshNodeAges(bool hubOffline = false) {
     const time_t now = time(nullptr);
     for (size_t i = 1; i < displayCount; ++i) {
-        const int minutes = nodeAges[i - 1].minutes(now);
+        const int minutes = hubOffline ? -1 : nodeAges[i - 1].minutes(now);
         if (minutes < 0) {
             lv_label_set_text(orbs[i].contact, "Age --:--");
         } else {
@@ -294,6 +389,7 @@ void setHubToken(const char* text) {
         Serial.println("Hub token received on V101");
     }
     if (changed || !valid) {
+        setHubConnectionLabel(HubConnection::Unknown);
         hubPollStatus.setOnline(false);
         hubUpdatePending = false;
         clearNodeStatuses();
@@ -307,7 +403,7 @@ void setHubToken(const char* text) {
     }
 }
 
-void updateReading(uint16_t pin, const char* text);
+void updateReading(uint16_t pin, const char* text, HubConnection connection);
 
 void serviceHubResults() {
     if (!hubResults) return;
@@ -317,26 +413,28 @@ void serviceHubResults() {
     const bool currentToken = hubToken[0] && result.tokenGeneration == hubTokenGeneration;
     portEXIT_CRITICAL(&hubTokenMux);
     if (!currentToken) return;
+    setHubConnectionLabel(result.connection);
     hubPollStatus.setOnline(result.success);
     if (!result.success) {
         lv_label_set_text(orbs[0].contact, "Hub data stale");
         lv_obj_set_style_text_color(orbs[0].contact, lv_color_hex(0xffa500), 0);
-        clearNodeStatuses();
-        refreshNodeAges();
+        setNodeStatuses(effectiveNodeStatus(result.connection, NodeStatus::Unknown));
+        refreshNodeAges(result.connection == HubConnection::Offline);
         return;
     }
 
-    clearNodeStatuses();
+    setNodeStatuses(effectiveNodeStatus(result.connection, NodeStatus::Unknown));
     hubMirror.update(result.readings);
     for (size_t i = 0; i < hubDataPinCount; ++i) {
         if (result.readings.present & (uint32_t{1} << i)) {
-            updateReading(hubDataPins[i], result.readings.values[i]);
+            updateReading(hubDataPins[i], result.readings.values[i], result.connection);
         } else {
             Serial.printf("Missing or invalid Hub value on V%u\n",
                           static_cast<unsigned>(hubDataPins[i]));
         }
     }
-    refreshNodeAges();
+    printReceivedNodeData(result.readings, result.connection);
+    refreshNodeAges(result.connection == HubConnection::Offline);
     recordBlynkUpdate();
     const uint32_t allPresent = (uint32_t{1} << hubDataPinCount) - 1;
     if (result.readings.present != allPresent) {
@@ -439,31 +537,18 @@ bool parseNumber(const char* text, double& value) {
     return *end == '\0';
 }
 
-void updateReading(uint16_t pin, const char* text) {
+void updateReading(uint16_t pin, const char* text, HubConnection connection) {
     const OrbPin mapping = orbPinForVirtualPin(pin);
     if (mapping.field == OrbField::None) return;
-    if (mapping.field == OrbField::Temperature) {
-        Serial.printf("Temperature received on V%u: %s\n", static_cast<unsigned>(pin), text);
-    }
     OrbDisplay& orb = orbs[mapping.orb];
     if (mapping.field == OrbField::LastContact) {
         if (mapping.orb == 0) return;
         const NodeStatus status = nodeStatusFromContact(text);
         nodeAges[mapping.orb - 1].update(text, time(nullptr));
-        switch (status) {
-        case NodeStatus::Online:
-            setStatusLabel(orb.status, "Online");
-            break;
-        case NodeStatus::Offline:
-            setStatusLabel(orb.status, "Offline");
-            break;
-        case NodeStatus::Unknown:
-            setStatusLabel(orb.status, "Unknown");
-            if (strcmp(text, "--:--") != 0) {
-                Serial.printf("Invalid node contact time on V%u: \"%.64s\"\n",
-                              static_cast<unsigned>(pin), text);
-            }
-            break;
+        setStatusLabel(orb.status, nodeStatusText(effectiveNodeStatus(connection, status)));
+        if (status == NodeStatus::Unknown && strcmp(text, "--:--") != 0) {
+            Serial.printf("Invalid node contact time on V%u: \"%.64s\"\n",
+                          static_cast<unsigned>(pin), text);
         }
         if (*text == '\0') {
             Serial.printf("Empty contact time on V%u\n", static_cast<unsigned>(pin));
@@ -555,6 +640,10 @@ void initializeDisplays() {
         createLabel(orb.screen, &lv_font_montserrat_14, 137, "HUMIDITY");
         if (i != 0) {
             orb.battery = createLabel(orb.screen, &lv_font_montserrat_14, 154, "Battery --%");
+        } else {
+            orb.hubConnection = createLabel(orb.screen, &lv_font_montserrat_14, 154,
+                                            "Hub: Unknown");
+            setHubConnectionLabel(HubConnection::Unknown);
         }
         orb.contact = createLabel(orb.screen, &lv_font_montserrat_14, 172,
                                   i == 0 ? "Updated --:--" : "Age --:--");
@@ -599,6 +688,15 @@ void setup() {
     initializeDisplays();
     lv_timer_handler();
 
+    pinMode(BUTTON_RIGHT_PIN, BUTTON_MODE);
+    rightButton.setPressMs(BUTTON_MEDIUM_PRESS_TIME);
+    rightButton.attachClick([]() {
+        if (hubPollTask) {
+            Serial.println("Right button pressed: polling Hub immediately");
+            xTaskNotifyGive(hubPollTask);
+        }
+    });
+
     if (!validHubServer()) {
         Serial.println("Set a valid HUB_BLYNK_SERVER build flag");
         lv_label_set_text(orbs[0].contact, "Set Hub server");
@@ -637,18 +735,25 @@ void setup() {
 }
 
 void loop() {
+    rightButton.tick();
     if (edgentStarted) {
         BlynkEdgent.run();
         interaction.run();
         const bool connected = Blynk.connected();
         if (connected != wasBlynkConnected) {
-            if (!connected) clearNodeStatuses();
+            if (!connected) {
+                setNodeStatuses(effectiveNodeStatus(hubConnection, NodeStatus::Unknown));
+            }
             serviceDisplay();
             wasBlynkConnected = connected;
         }
     }
     serviceTime();
     serviceHubResults();
+    if (WiFi.status() != WL_CONNECTED) {
+        if (hubConnection == HubConnection::Offline) clearNodeStatuses();
+        setHubConnectionLabel(HubConnection::Unknown);
+    }
     serviceHubPollStatus();
     serviceHubMirror();
     lv_timer_handler();
