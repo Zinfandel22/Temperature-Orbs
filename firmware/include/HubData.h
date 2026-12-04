@@ -18,16 +18,35 @@ constexpr size_t hubDataValueSize = 64;
 enum class HubConnection {
     Unknown,
     Online,
+    Stale,
     Offline
 };
 
-constexpr NodeStatus effectiveNodeStatus(HubConnection hub, NodeStatus node) {
-    return hub == HubConnection::Offline ? NodeStatus::Offline : node;
-}
-
 inline HubConnection decodeHubConnection(JsonVariantConst value) {
     if (!value.is<bool>()) return HubConnection::Unknown;
-    return value.as<bool>() ? HubConnection::Online : HubConnection::Offline;
+    return value.as<bool>() ? HubConnection::Online : HubConnection::Stale;
+}
+
+class HubConnectionTracker {
+public:
+    constexpr void reset() { disconnectedPolls_ = 0; }
+
+    constexpr HubConnection update(HubConnection observation) {
+        if (observation != HubConnection::Stale) {
+            reset();
+            return observation;
+        }
+        if (disconnectedPolls_ < 5) ++disconnectedPolls_;
+        return disconnectedPolls_ == 5 ? HubConnection::Offline : HubConnection::Stale;
+    }
+
+private:
+    uint8_t disconnectedPolls_ = 0;
+};
+
+constexpr NodeStatus effectiveNodeStatus(HubConnection hub, NodeStatus node) {
+    return (hub == HubConnection::Stale || hub == HubConnection::Offline) &&
+           node != NodeStatus::Unknown ? NodeStatus::Stale : node;
 }
 
 struct HubReadings {

@@ -21,10 +21,10 @@ flowchart LR
     H -->|"Wi-Fi + Blynk connection<br/>sensor values and events"| BH
     D -->|"Hub controls"| BH
     BH -->|"Control commands"| H
-    BH -->|"HTTPS getAll + isHardwareConnected<br/>with Hub token"| O
+    BH -->|"HTTPS getAll + isHardwareConnected with Hub token"| O
     D -->|"Orb V101: Hub token"| BO
     BO -->|"Blynk sync: V101"| O
-    O -->|"Blynk write: mirrored readings<br/>and V99 polling status"| BO
+    O -->|"Blynk write: mirrored readings"| BO
     BH --> D
     BO --> D
 ```
@@ -89,15 +89,17 @@ fetch the Hub's saved datastreams.
 2. With a valid token, Wi-Fi, and synchronized internet time, the Orb sends
    HTTPS `getAll` and `isHardwareConnected` requests for the Hub's saved
    values and connection status. It waits 10 seconds after each polling
-   cycle before the next poll. Polling is performed in a
-   separate task, and results are passed to the display loop.
+   cycle before the next poll. Polling is performed in a separate task, and
+   results are passed to the display loop.
 3. The Orb updates its displays and writes changed Hub values to the same
    pins on its own device, at most four writes per second. Only values that
    differ from the last write are sent; pending changes wait for a connection.
    Missing or invalid values are not written; a failed poll preserves previous
    values.
-4. The Orb writes its polling result to **V99 on the Orb device**, on
-   change and after reconnecting to Blynk.
+4. The Hub status starts Unknown. The connection-status API returns Online
+   for `true`, Stale for the first four consecutive `false` responses, and
+   Offline from the fifth. Errors or invalid responses yield Unknown and
+   reset the consecutive-failure count.
 
 The Orb uses `blynk.cloud` by default; a regional hostname may be required
 if Blynk responds with HTTP 308. The HTTPS API request rate depends on the
@@ -128,34 +130,33 @@ the Hub can report an unavailable numeric value.
 | V0-V14, V20-V23, V30-V33 | Same as Hub | Orb to dashboard | Mirrored Hub values |
 | V15 | String | Orb to dashboard | Orb firmware version, sent once after boot |
 | V101 | String | Dashboard to Orb | Hub device auth token |
-| V99 | String | Orb to dashboard | `Online` or `Offline` Hub-data polling status |
 
-V15, V99, and V101 belong to the **Orb device**, not the Hub device. Configure
-them in the Orb device's template and dashboard. Refer to the Hub project's
+V15 and V101 belong to the **Orb device**, not the Hub device. Configure them
+in the Orb device's template and dashboard. Refer to the Hub project's
 README for node wiring, pairing, Hub controls, and Hub datastream setup.
 
 ## Status, freshness, and failures
 
 - **Orb 1 connection:** Its status label indicates the Orb's own
-  Wi-Fi/Blynk connection. A separate `Hub: Online/Offline/Unknown` label
-  shows the Hub connection reported by Blynk; request errors or unavailable
-  Wi-Fi show `Unknown`. Being connected does not prove the Hub is publishing
-  fresh data. Blynk may take time to detect a disconnected device.
-- **Hub offline:** When Blynk reports the Hub offline, all Node screens show
-  `Offline` and `Age --:--`, regardless of saved contact values. Once the Hub
-  is no longer reported offline, Node statuses follow received contact values.
-- **V99:** `Online` means the latest HTTPS request returned at least one
-  usable Hub value. `Offline` means polling failed or a valid token is
-  unavailable. It is not the Hub's live connection state: Blynk may return
-  saved readings even when the Hub is offline. If the Orb disconnects from
-  Blynk, the dashboard can retain the last V99 value until it reconnects.
+  Wi-Fi/Blynk connection. A separate `Hub: Online/Stale/Offline/Unknown`
+  label uses the Hub-token `isHardwareConnected` response: `true` means
+  Online; consecutive `false` responses mean Stale for the first four and
+  Offline from the fifth. It starts Unknown and resets when the Hub token
+  changes or becomes invalid. Request errors, missing Wi-Fi, and
+  unsynchronized time produce Unknown and reset the consecutive count.
+  A connected Hub may still have stopped publishing fresh data; Blynk may
+  take time to detect disconnection.
+- **Node status:** When the Hub is Stale or Offline, known Node statuses
+  show Stale and their ages show `--:--`; Unknown statuses stay Unknown.
+  Otherwise, Node screens follow their received contact values.
 - **Hub display receipt time:** `Updated` is the Orb's local receipt time
   of a successful Hub request in Los Angeles time, including daylight
   saving time. It is not the time the Hub or node took a measurement. The
   HTTPS response does not provide source timestamps for these values.
 - **Failed or incomplete requests:** Failed polling leaves previous values
-  visible and marks the Hub data stale. Node statuses are `Unknown` unless
-  the Hub is confirmed offline, in which case they show `Offline`.
+  visible and marks the Hub data stale. If the Hub status is Stale or
+  Offline, previously known Node statuses show Stale and Unknown statuses
+  remain Unknown; otherwise Node statuses show Unknown on a failed data request.
   A response missing expected values is marked incomplete; old values may
   remain visible. Successful polling alone does not establish freshness.
 - **Node contacts:** The Hub sends `--:--` before a valid contact time,

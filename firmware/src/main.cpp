@@ -78,15 +78,14 @@ bool startupAnimationStarted = false;
 uint32_t startupAnimationStartMs = 0;
 uint32_t startupAnimationFrameMs = 0;
 NodeAge nodeAges[displayCount - 1];
+NodeStatus nodeStatuses[displayCount - 1] = {};
 bool edgentStarted = false;
 bool wasBlynkConnected = false;
 bool firmwareVersionSent = false;
 bool timeConfigured = false;
 bool timeWarningLogged = false;
 bool hubUpdatePending = false;
-HubPollStatus hubPollStatus;
 HubMirror hubMirror;
-HubConnection hubConnection = HubConnection::Unknown;
 bool hubTokenConfirmed = false;
 uint32_t lastMirrorWriteMs = 0;
 uint32_t timeConfigStarted = 0;
@@ -271,6 +270,8 @@ void fetchHubPoll(HubPollResult& result, const char* token) {
 }
 
 void pollHubTask(void*) {
+    HubConnectionTracker connectionTracker;
+    uint32_t trackedTokenGeneration = 0;
     for (;;) {
         char token[sizeof(hubToken)];
         HubPollResult result = {};
@@ -278,6 +279,10 @@ void pollHubTask(void*) {
         memcpy(token, hubToken, sizeof(token));
         result.tokenGeneration = hubTokenGeneration;
         portEXIT_CRITICAL(&hubTokenMux);
+        if (result.tokenGeneration != trackedTokenGeneration) {
+            connectionTracker.reset();
+            trackedTokenGeneration = result.tokenGeneration;
+        }
         if (!token[0]) {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
@@ -289,6 +294,7 @@ void pollHubTask(void*) {
         } else {
             fetchHubPoll(result, token);
         }
+        result.connection = connectionTracker.update(result.connection);
         xQueueOverwrite(hubResults, &result);
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(syncIntervalMs));
     }
@@ -376,7 +382,15 @@ const char* nodeStatusText(NodeStatus status) {
 
 void setNodeStatuses(NodeStatus status) {
     for (size_t i = 1; i < displayCount; ++i) {
+        nodeStatuses[i - 1] = status;
         setStatusLabel(orbs[i].status, nodeStatusText(status));
+    }
+}
+
+void applyNodeStatuses(HubConnection connection) {
+    for (size_t i = 1; i < displayCount; ++i) {
+        setStatusLabel(orbs[i].status,
+                       nodeStatusText(effectiveNodeStatus(connection, nodeStatuses[i - 1])));
     }
 }
 
@@ -410,7 +424,6 @@ void printReceivedNodeData(const HubReadings& readings, HubConnection connection
 void setHubConnectionLabel(HubConnection connection) {
     static HubConnection previous = HubConnection::Unknown;
     static bool initialized = false;
-    hubConnection = connection;
     if (initialized && connection == previous) return;
     initialized = true;
     previous = connection;
@@ -422,15 +435,18 @@ void setHubConnectionLabel(HubConnection connection) {
     } else if (connection == HubConnection::Offline) {
         text = "Hub: Offline";
         color = lv_color_hex(0xff0000);
+    } else if (connection == HubConnection::Stale) {
+        text = "Hub: Stale";
     }
     lv_label_set_text(orbs[0].hubConnection, text);
     lv_obj_set_style_text_color(orbs[0].hubConnection, color, 0);
 }
 
-void refreshNodeAges(bool hubOffline = false) {
+void refreshNodeAges(HubConnection connection = HubConnection::Unknown) {
     const time_t now = time(nullptr);
     for (size_t i = 1; i < displayCount; ++i) {
-        const int minutes = hubOffline ? -1 : nodeAges[i - 1].minutes(now);
+        const NodeStatus status = effectiveNodeStatus(connection, nodeStatuses[i - 1]);
+        const int minutes = status == NodeStatus::Stale ? -1 : nodeAges[i - 1].minutes(now);
         if (minutes < 0) {
             lv_label_set_text(orbs[i].contact, "Age --:--");
         } else {
@@ -461,7 +477,6 @@ void setHubToken(const char* text) {
     }
     if (changed || !valid) {
         setHubConnectionLabel(HubConnection::Unknown);
-        hubPollStatus.setOnline(false);
         hubUpdatePending = false;
         clearNodeStatuses();
         for (NodeAge& age : nodeAges) age.clear();
@@ -485,16 +500,20 @@ void serviceHubResults() {
     portEXIT_CRITICAL(&hubTokenMux);
     if (!currentToken) return;
     setHubConnectionLabel(result.connection);
-    hubPollStatus.setOnline(result.success);
     if (!result.success) {
         lv_label_set_text(orbs[0].contact, "Hub data stale");
         lv_obj_set_style_text_color(orbs[0].contact, lv_color_hex(0xffa500), 0);
-        setNodeStatuses(effectiveNodeStatus(result.connection, NodeStatus::Unknown));
-        refreshNodeAges(result.connection == HubConnection::Offline);
+        if (result.connection == HubConnection::Stale ||
+            result.connection == HubConnection::Offline) {
+            applyNodeStatuses(result.connection);
+        } else {
+            setNodeStatuses(NodeStatus::Unknown);
+        }
+        refreshNodeAges(result.connection);
         return;
     }
 
-    setNodeStatuses(effectiveNodeStatus(result.connection, NodeStatus::Unknown));
+    setNodeStatuses(NodeStatus::Unknown);
     hubMirror.update(result.readings);
     for (size_t i = 0; i < hubDataPinCount; ++i) {
         if (result.readings.present & (uint32_t{1} << i)) {
@@ -505,7 +524,7 @@ void serviceHubResults() {
         }
     }
     printReceivedNodeData(result.readings, result.connection);
-    refreshNodeAges(result.connection == HubConnection::Offline);
+    refreshNodeAges(result.connection);
     recordBlynkUpdate();
     const uint32_t allPresent = (uint32_t{1} << hubDataPinCount) - 1;
     if (result.readings.present != allPresent) {
@@ -533,14 +552,6 @@ void serviceHubMirror() {
         lastMirrorWriteMs = millis();
         return;
     }
-}
-
-void serviceHubPollStatus() {
-    if (!Blynk.connected() || !hubPollStatus.pending()) return;
-    const char* status = hubPollStatus.online() ? "Online" : "Offline";
-    hubPollStatus.published();
-    Blynk.virtualWrite(V99, status);
-    Serial.printf("Hub polling status on V99: %s\n", status);
 }
 
 void drawTemperatureScale(lv_event_t* event) {
@@ -615,6 +626,7 @@ void updateReading(uint16_t pin, const char* text, HubConnection connection) {
     if (mapping.field == OrbField::LastContact) {
         if (mapping.orb == 0) return;
         const NodeStatus status = nodeStatusFromContact(text);
+        nodeStatuses[mapping.orb - 1] = status;
         nodeAges[mapping.orb - 1].update(text, time(nullptr));
         setStatusLabel(orb.status, nodeStatusText(effectiveNodeStatus(connection, status)));
         if (status == NodeStatus::Unknown && strcmp(text, "--:--") != 0) {
@@ -835,7 +847,6 @@ BLYNK_CONNECTED() {
         }
     }
     hubTokenConfirmed = false;
-    hubPollStatus.onConnected();
     Blynk.syncVirtual(V101);
 }
 
@@ -925,7 +936,7 @@ void loop() {
         const bool connected = Blynk.connected();
         if (connected != wasBlynkConnected) {
             if (!connected) {
-                setNodeStatuses(effectiveNodeStatus(hubConnection, NodeStatus::Unknown));
+                setNodeStatuses(NodeStatus::Unknown);
             }
             serviceDisplay();
             wasBlynkConnected = connected;
@@ -933,11 +944,6 @@ void loop() {
     }
     serviceTime();
     serviceHubResults();
-    if (WiFi.status() != WL_CONNECTED) {
-        if (hubConnection == HubConnection::Offline) clearNodeStatuses();
-        setHubConnectionLabel(HubConnection::Unknown);
-    }
-    serviceHubPollStatus();
     serviceHubMirror();
     serviceStartupAnimation();
     lv_timer_handler();

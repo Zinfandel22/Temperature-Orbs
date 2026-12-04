@@ -1,22 +1,39 @@
 #include "HubData.h"
 #include <assert.h>
 
-static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Online) == NodeStatus::Offline,
-              "offline Hub overrides online node");
-static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Unknown) == NodeStatus::Offline,
-              "offline Hub overrides missing node status");
-static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Stale) == NodeStatus::Offline,
-              "offline Hub overrides stale node");
-static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Stale) == NodeStatus::Stale,
-              "online Hub preserves stale node");
+constexpr bool hubConnectionTransitions() {
+    HubConnectionTracker tracker;
+    for (int i = 0; i < 4; ++i) {
+        if (tracker.update(HubConnection::Stale) != HubConnection::Stale) return false;
+    }
+    if (tracker.update(HubConnection::Stale) != HubConnection::Offline) return false;
+    if (tracker.update(HubConnection::Stale) != HubConnection::Offline) return false;
+    if (tracker.update(HubConnection::Online) != HubConnection::Online) return false;
+    for (int i = 0; i < 4; ++i) {
+        if (tracker.update(HubConnection::Stale) != HubConnection::Stale) return false;
+    }
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Unknown) return false;
+    for (int i = 0; i < 4; ++i) {
+        if (tracker.update(HubConnection::Stale) != HubConnection::Stale) return false;
+    }
+    if (tracker.update(HubConnection::Stale) != HubConnection::Offline) return false;
+    tracker.reset();
+    return tracker.update(HubConnection::Stale) == HubConnection::Stale;
+}
+
+static_assert(hubConnectionTransitions(), "five consecutive disconnected Hub polls");
+static_assert(effectiveNodeStatus(HubConnection::Stale, NodeStatus::Online) == NodeStatus::Stale,
+              "disconnected Hub makes known online node stale");
+static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Offline) == NodeStatus::Stale,
+              "offline Hub makes known offline node stale");
+static_assert(effectiveNodeStatus(HubConnection::Stale, NodeStatus::Unknown) == NodeStatus::Unknown,
+              "disconnected Hub preserves unknown node");
+static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Unknown) == NodeStatus::Unknown,
+              "offline Hub preserves unknown node");
 static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Online) == NodeStatus::Online,
-              "online Hub restores node status");
-static_assert(effectiveNodeStatus(HubConnection::Online, NodeStatus::Offline) == NodeStatus::Offline,
-              "online Hub preserves offline node");
-static_assert(effectiveNodeStatus(HubConnection::Unknown, NodeStatus::Online) == NodeStatus::Online,
+              "online Hub preserves node status");
+static_assert(effectiveNodeStatus(HubConnection::Unknown, NodeStatus::Offline) == NodeStatus::Offline,
               "unknown Hub preserves node status");
-static_assert(effectiveNodeStatus(HubConnection::Unknown, NodeStatus::Unknown) == NodeStatus::Unknown,
-              "failed polls remain unknown when Hub state is unknown");
 
 static size_t indexForPin(uint8_t pin) {
     for (size_t i = 0; i < hubDataPinCount; ++i) {
@@ -31,8 +48,8 @@ int main() {
     assert(!deserializeJson(document, "true"));
     assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Online);
     assert(!deserializeJson(document, "false"));
-    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Offline);
-    assert(!deserializeJson(document, R"("true")"));
+    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Stale);
+    assert(!deserializeJson(document, R"("false")"));
     assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Unknown);
     assert(!deserializeJson(document, "null"));
     assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Unknown);

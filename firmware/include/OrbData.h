@@ -24,25 +24,6 @@ enum class NodeStatus {
     Stale
 };
 
-class HubPollStatus {
-public:
-    constexpr void setOnline(bool online) {
-        if (online_ != online) {
-            online_ = online;
-            pending_ = true;
-        }
-    }
-
-    constexpr void onConnected() { pending_ = true; }
-    constexpr bool online() const { return online_; }
-    constexpr bool pending() const { return pending_; }
-    constexpr void published() { pending_ = false; }
-
-private:
-    bool online_ = false;
-    bool pending_ = true;
-};
-
 constexpr bool isValidHubToken(const char* token) {
     if (!token) return false;
     unsigned length = 0;

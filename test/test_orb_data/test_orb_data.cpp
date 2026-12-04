@@ -56,22 +56,6 @@ static_assert(!isValidHubToken(""), "empty Hub token");
 static_assert(!isValidHubToken("0123456789abcdefghijABCDEFGHIJ-"), "short Hub token");
 static_assert(!isValidHubToken("0123456789abcdefghijABCDEFGHIJ-__"), "long Hub token");
 static_assert(!isValidHubToken("0123456789abcdefghijABCDEFGHIJ &"), "invalid Hub token characters");
-constexpr bool hubPollStatusTransitions() {
-    HubPollStatus status;
-    if (status.online() || !status.pending()) return false;
-    status.published();
-    status.setOnline(false);
-    if (status.pending()) return false;
-    status.setOnline(true);
-    if (!status.online() || !status.pending()) return false;
-    status.published();
-    status.onConnected();
-    if (!status.pending() || !status.online()) return false;
-    status.published();
-    status.setOnline(false);
-    return !status.online() && status.pending();
-}
-static_assert(hubPollStatusTransitions(), "poll status transitions and reconnect");
 static_assert(nodeStatusFromContact("00:00") == NodeStatus::Online, "online after a report");
 static_assert(nodeStatusFromContact("01:29") == NodeStatus::Online, "online before timeout");
 static_assert(nodeStatusFromContact("OFFLINE 01:30") == NodeStatus::Offline, "offline at timeout");
