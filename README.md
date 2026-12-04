@@ -10,7 +10,9 @@ An ESP32 starter project for five 240x240 GC9A01 displays, LVGL 8 and
 Blynk. Orb 1 displays the hub sensor; Orbs 2-5 display Nodes 1-4.
 At startup the logo scrolls right to left across Orbs 5–1 for ten seconds
 before the normal screens appear. Networking and polling continue during
-the animation.
+the animation. The main loop services buttons and networking between LVGL
+updates, which are scheduled at least 5 ms apart. It also yields one RTOS tick
+approximately every 10 ms so lower-priority system tasks can run.
 The source logo is `firmware/assets/startup_logo.png`; after changing it,
 regenerate the embedded image with Pillow installed:
 `python scripts/convert_startup_logo.py firmware/assets/startup_logo.png firmware/assets/startup_logo.bin`.
@@ -190,6 +192,8 @@ updates. If the template ID is missing or still a placeholder, Orb 1 shows
 credentials during migration, so do not share unredacted serial logs.
 Hub polling uses a separate certificate-verified TLS 1.2 connection with a
 shared send/receive buffer to reduce memory usage alongside Blynk's connection.
+The polling task loads its trust anchors once and retains them for later polls;
+the serial monitor logs a successful load or a failure that will be retried.
 If the Hub HTTPS connection fails, serial output includes the attempt duration,
 transport bytes received, and internal heap sizes before the attempt and after
 cleanup, along with whether TCP connected. It also logs the polling task's

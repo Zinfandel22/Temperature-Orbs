@@ -2,6 +2,8 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <memory>
+#include <new>
 #include <stdlib.h>
 #include <sys/time.h>
 #include <time.h>
@@ -245,13 +247,8 @@ HubConnection fetchHubConnection(HttpClient& http, HubTransport& transport, cons
     return connection;
 }
 
-void fetchHubPoll(HubPollResult& result, const char* token) {
+void fetchHubPoll(HubPollResult& result, const char* token, const bssl::X509List& trustAnchors) {
     HubTransport transport;
-    bssl::X509List trustAnchors;
-    if (!trustAnchors.append(ROOT_CA_CERT) || trustAnchors.getCount() == 0) {
-        Serial.println("Failed to load Hub HTTPS trust anchors");
-        return;
-    }
     ESP_SSLClient network;
     network.setClient(&transport);
     network.setTrustAnchors(&trustAnchors);
@@ -270,6 +267,7 @@ void fetchHubPoll(HubPollResult& result, const char* token) {
 }
 
 void pollHubTask(void*) {
+    std::unique_ptr<bssl::X509List> trustAnchors;
     HubConnectionTracker connectionTracker;
     uint32_t trackedTokenGeneration = 0;
     for (;;) {
@@ -292,7 +290,17 @@ void pollHubTask(void*) {
         } else if (time(nullptr) < 1577836800) {
             Serial.println("Hub data unavailable: waiting for clock synchronization");
         } else {
-            fetchHubPoll(result, token);
+            if (!trustAnchors) {
+                trustAnchors.reset(new (std::nothrow) bssl::X509List);
+                if (!trustAnchors || !trustAnchors->append(ROOT_CA_CERT) ||
+                    trustAnchors->getCount() == 0) {
+                    Serial.println("Failed to load Hub HTTPS trust anchors");
+                    trustAnchors.reset();
+                } else {
+                    Serial.println("Hub HTTPS trust anchors loaded");
+                }
+            }
+            if (trustAnchors) fetchHubPoll(result, token, *trustAnchors);
         }
         result.connection = connectionTracker.update(result.connection);
         xQueueOverwrite(hubResults, &result);
@@ -927,6 +935,11 @@ void setup() {
 }
 
 void loop() {
+    constexpr uint32_t lvglIntervalMs = 5;
+    constexpr uint32_t idleYieldIntervalMs = 10;
+    static uint32_t lastLvglMs = 0;
+    static uint32_t lastIdleYieldMs = 0;
+
     leftButtonLog.tick();
     middleButton.tick();
     rightButton.tick();
@@ -946,6 +959,13 @@ void loop() {
     serviceHubResults();
     serviceHubMirror();
     serviceStartupAnimation();
-    lv_timer_handler();
-    delay(5);
+    const uint32_t now = millis();
+    if (uint32_t(now - lastLvglMs) >= lvglIntervalMs) {
+        lastLvglMs = now;
+        lv_timer_handler();
+    }
+    if (uint32_t(now - lastIdleYieldMs) >= idleYieldIntervalMs) {
+        lastIdleYieldMs = now;
+        vTaskDelay(1);
+    }
 }
