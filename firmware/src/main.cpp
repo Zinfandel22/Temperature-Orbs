@@ -42,7 +42,15 @@
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
+// LVGL 8 combines enum types in an inline header function.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-enum-enum-conversion"
+#endif
 #include <lvgl.h>
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
+#pragma GCC diagnostic pop
+#endif
 
 namespace {
 constexpr size_t displayCount = 5;
@@ -108,6 +116,14 @@ uint32_t hubTokenGeneration = 0;
 OneButton leftButtonLog;
 OneButton middleButton;
 OneButton rightButton(BUTTON_RIGHT_PIN, false);
+
+void logHeap(const char* label) {
+    constexpr uint32_t heapCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    Serial.printf("Heap [%s]: %u free, %u largest block, %u minimum ever\n", label,
+                  static_cast<unsigned>(heap_caps_get_free_size(heapCaps)),
+                  static_cast<unsigned>(heap_caps_get_largest_free_block(heapCaps)),
+                  static_cast<unsigned>(heap_caps_get_minimum_free_size(heapCaps)));
+}
 
 bool validHubServer() {
     const char* server = HUB_BLYNK_SERVER;
@@ -252,7 +268,8 @@ void fetchHubPoll(HubPollResult& result, const char* token, const bssl::X509List
     ESP_SSLClient network;
     network.setClient(&transport);
     network.setTrustAnchors(&trustAnchors);
-    network.setBufferSizes(16384, 512);
+    // Heap is tight beside Blynk's own TLS session; hub replies and the cert chain fit well under 8 KB.
+    network.setBufferSizes(8192, 512);
     network.setHandshakeTimeout(10);
     network.setTimeout(5);
     if (!network.setSSLVersion(BR_TLS12, BR_TLS12)) {
@@ -270,6 +287,8 @@ void pollHubTask(void*) {
     std::unique_ptr<bssl::X509List> trustAnchors;
     HubConnectionTracker connectionTracker;
     uint32_t trackedTokenGeneration = 0;
+    uint32_t consecutiveFailures = 0;
+    constexpr uint32_t maxConsecutiveFailures = 30;
     for (;;) {
         char token[sizeof(hubToken)];
         HubPollResult result = {};
@@ -301,8 +320,22 @@ void pollHubTask(void*) {
                 }
             }
             if (trustAnchors) fetchHubPoll(result, token, *trustAnchors);
+            connectionTracker.update(result.connection);
+            // Heap fragmentation after long uptime can make TLS setup fail permanently; only a reboot recovers.
+            if (result.success) {
+                consecutiveFailures = 0;
+            } else if (++consecutiveFailures >= maxConsecutiveFailures) {
+                Serial.println("Hub polling failed repeatedly; restarting to recover heap/TLS state");
+                delay(100);
+                ESP.restart();
+            }
         }
-        result.connection = connectionTracker.update(result.connection);
+        result.connection = connectionTracker.status();
+        static uint32_t lastHeapLogMs = 0;
+        if (lastHeapLogMs == 0 || millis() - lastHeapLogMs >= 60000) {
+            lastHeapLogMs = millis();
+            logHeap("hub poll");
+        }
         xQueueOverwrite(hubResults, &result);
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(syncIntervalMs));
     }
@@ -450,11 +483,10 @@ void setHubConnectionLabel(HubConnection connection) {
     lv_obj_set_style_text_color(orbs[0].hubConnection, color, 0);
 }
 
-void refreshNodeAges(HubConnection connection = HubConnection::Unknown) {
+void refreshNodeAges() {
     const time_t now = time(nullptr);
     for (size_t i = 1; i < displayCount; ++i) {
-        const NodeStatus status = effectiveNodeStatus(connection, nodeStatuses[i - 1]);
-        const int minutes = status == NodeStatus::Stale ? -1 : nodeAges[i - 1].minutes(now);
+        const int minutes = nodeAges[i - 1].minutes(now);
         if (minutes < 0) {
             lv_label_set_text(orbs[i].contact, "Age --:--");
         } else {
@@ -517,7 +549,7 @@ void serviceHubResults() {
         } else {
             setNodeStatuses(NodeStatus::Unknown);
         }
-        refreshNodeAges(result.connection);
+        refreshNodeAges();
         return;
     }
 
@@ -532,7 +564,7 @@ void serviceHubResults() {
         }
     }
     printReceivedNodeData(result.readings, result.connection);
-    refreshNodeAges(result.connection);
+    refreshNodeAges();
     recordBlynkUpdate();
     const uint32_t allPresent = (uint32_t{1} << hubDataPinCount) - 1;
     if (result.readings.present != allPresent) {
@@ -867,9 +899,19 @@ BLYNK_WRITE_DEFAULT() {}
 void setup() {
     Serial.begin(115200);
     Serial.printf("Firmware version: %s\n", BLYNK_FIRMWARE_VERSION);
+    logHeap("boot");
     initializeDisplays();
+    logHeap("after displays");
     initializeStartupAnimation();
     lv_timer_handler();
+    logHeap("animation running");
+    while (startupAnimationActive) {
+        serviceStartupAnimation();
+        lv_timer_handler();
+        vTaskDelay(1);
+    }
+    lv_timer_handler();
+    logHeap("after animation");
 
     leftButtonLog.setup(BUTTON_LEFT_PIN, BUTTON_MODE, false);
     leftButtonLog.attachPress([]() {
@@ -922,6 +964,7 @@ void setup() {
     interaction.begin();
     BlynkEdgent.onStateChange([]() {
         BLYNK_LOG("State: %s", BlynkEdgent.getStateName());
+        logHeap(BlynkEdgent.getStateName());
         interaction.updateIndicator();
         serviceDisplay();
     });
@@ -958,7 +1001,6 @@ void loop() {
     serviceTime();
     serviceHubResults();
     serviceHubMirror();
-    serviceStartupAnimation();
     const uint32_t now = millis();
     if (uint32_t(now - lastLvglMs) >= lvglIntervalMs) {
         lastLvglMs = now;

@@ -135,12 +135,18 @@ public:
     void clear() { valid_ = false; }
 
     void update(const char* text, time_t now) {
-        if (nodeStatusFromContact(text) != NodeStatus::Online || now < 1577836800) {
+        const NodeStatus status = nodeStatusFromContact(text);
+        if (status == NodeStatus::Unknown || status == NodeStatus::Offline ||
+            now < 1577836800) {
             clear();
             return;
         }
-        if (valid_ && strcmp(contact_, text) == 0) return;
-        const char* value = strncmp(text, "ONLINE ", 7) == 0 ? text + 7 : text;
+        const char* value = text;
+        if (strncmp(text, "ONLINE ", 7) == 0) value += 7;
+        else if (strncmp(text, "STALE ", 6) == 0) value += 6;
+        else if (status == NodeStatus::Stale) return;
+        if (status == NodeStatus::Stale && strcmp(value, "--:--") == 0) return;
+        if (valid_ && strcmp(contact_, value) == 0) return;
         time_t timestamp;
         if (isContactTime(value)) {
             const unsigned minutes = ((value[0] - '0') * 10 + value[1] - '0') * 60 +
@@ -149,18 +155,20 @@ public:
         } else {
             timestamp = contactClockTimestamp(value, now);
         }
-        if (timestamp == static_cast<time_t>(-1) || strlen(text) >= sizeof(contact_)) {
+        if (timestamp == static_cast<time_t>(-1) || strlen(value) >= sizeof(contact_)) {
             clear();
             return;
         }
-        strcpy(contact_, text);
+        strcpy(contact_, value);
         lastContact_ = timestamp;
         valid_ = true;
     }
 
     int minutes(time_t now) const {
-        if (!valid_ || now < lastContact_ || now - lastContact_ >= 90 * 60) return -1;
-        return static_cast<int>((now - lastContact_) / 60);
+        if (!valid_ || now < lastContact_) return -1;
+        const time_t elapsedMinutes = (now - lastContact_) / 60;
+        return elapsedMinutes >= 99 * 60 + 59 ? 99 * 60 + 59 :
+               static_cast<int>(elapsedMinutes);
     }
 
 private:

@@ -9,10 +9,11 @@ complete system, data flows, datastreams, and status limitations.
 An ESP32 starter project for five 240x240 GC9A01 displays, LVGL 8 and
 Blynk. Orb 1 displays the hub sensor; Orbs 2-5 display Nodes 1-4.
 At startup the logo scrolls right to left across Orbs 5–1 for ten seconds
-before the normal screens appear. Networking and polling continue during
-the animation. The main loop services buttons and networking between LVGL
-updates, which are scheduled at least 5 ms apart. It also yields one RTOS tick
-approximately every 10 ms so lower-priority system tasks can run.
+before the normal screens appear. The animation runs once during setup;
+button handling, networking, and Hub polling start afterward. The main loop
+services buttons and networking between LVGL updates, which are scheduled at
+least 5 ms apart. It also yields one RTOS tick approximately every 10 ms so
+lower-priority system tasks can run.
 The source logo is `firmware/assets/startup_logo.png`; after changing it,
 regenerate the embedded image with Pillow installed:
 `python scripts/convert_startup_logo.py firmware/assets/startup_logo.png firmware/assets/startup_logo.bin`.
@@ -23,13 +24,14 @@ as placeholders. Orb 1's status line shows this device's Wi-Fi/Blynk
 connection state; `Online` means the Orbs are connected to Blynk. The most
 recent readings remain visible when disconnected and may be stale.
 Orb 1 also shows the Hub's Blynk connection status. It starts Unknown and
-remains Unknown until a valid Hub token and a successful connection-status
-check are available. Blynk's `true` response shows Online; `false` shows
-Stale for the first four consecutive checks and Offline from the fifth.
-A `true` response resets the count and restores Online. Failed checks,
-including missing Wi-Fi or unsynchronized time, show Unknown and reset the
-count. Changing or invalidating the Hub token also resets the count and
-status. An Online Hub may still have stopped publishing fresh readings.
+remains Unknown while no valid Hub token is available. Blynk's `true`
+response shows Online and `false` shows
+Offline immediately. Failed Hub-status checks retain the current status for
+the first two failures, show Stale after three, and show Unknown after
+twelve. Either valid response resets the failure count. Checks blocked by
+missing Wi-Fi or unsynchronized time leave the status and count unchanged
+until checks can resume. Changing or invalidating the Hub token resets the
+count and status. An Online Hub may still have stopped publishing fresh readings.
 Each received Node dataset is logged to the serial monitor with the Node
 number, connection state, temperature, and virtual pin. The Orbs read the Hub device's saved datastream values over
 HTTPS, starting when Wi-Fi and internet time are available and repeating
@@ -66,19 +68,22 @@ synchronized. V14 is not displayed on Orb 1.
 | Orb 5 | Node 4 | V3 | V7 | V13 | V33 |
 
 V10-V13 provide node status and contact time. Node screens show `Age HH:MM`,
-the elapsed time since the last report, recalculated on each Hub poll.
-At 90 minutes, or when contact is unavailable, stale, or marked offline, age shows
-`--:--`. The Hub supplies contact times only to the minute, so the age and
-timeout can be up to one minute early. The Orb accepts unprefixed or `ONLINE`
-12-hour clock times, as well as legacy elapsed `HH:MM` values. `STALE`
+the elapsed time since the last report, recalculated on each Hub poll and
+capped at `99:59`. Age continues increasing when the Hub or Node is stale.
+If a stale value has no contact time, the last known time is retained;
+without a known time, age shows `--:--`. Offline or unrecognized Node
+contact values clear the stored age. The Hub supplies contact times only to
+the minute, so the age can be up to one minute early. The Orb accepts
+unprefixed or `ONLINE` 12-hour clock times, as well as legacy elapsed `HH:MM`
+values. `STALE`
 with a contact time or `--:--` (or `STALE` alone) shows `Stale`; `OFFLINE`
 indicates an offline node. Missing, `--:--`, `ONLINE --:--`, and unrecognized
 values show `Unknown`. Unrecognized contact values are logged to the serial monitor.
 Because clock times do not contain a date, an old saved online value can be
 mistaken for a recent contact after an Orb restart; the age is otherwise
 tracked across polls without wrapping at midnight.
-When the Hub is Stale or Offline, known Node statuses show `Stale` and their
-ages show `--:--`; Unknown Node statuses remain Unknown. Once the Hub is
+When the Hub is Stale or Offline, known Node statuses show `Stale` while
+their known ages continue to increase; Unknown Node statuses remain Unknown. Once the Hub is
 Online or Unknown, Node statuses follow the received contact values. If a
 Hub data request fails while the Hub is Stale or Offline, the override applies
 to the previously known Node statuses; otherwise Node statuses show Unknown.

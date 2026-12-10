@@ -96,10 +96,11 @@ fetch the Hub's saved datastreams.
    differ from the last write are sent; pending changes wait for a connection.
    Missing or invalid values are not written; a failed poll preserves previous
    values.
-4. The Hub status starts Unknown. The connection-status API returns Online
-   for `true`, Stale for the first four consecutive `false` responses, and
-   Offline from the fifth. Errors or invalid responses yield Unknown and
-   reset the consecutive-failure count.
+4. The Hub status starts Unknown. A `true` connection-status response sets
+   Online and `false` sets Offline. Failed checks preserve the previous
+   status for two attempts, set Stale on the third, and Unknown on the
+   twelfth. Valid responses reset the failure count. Checks paused by
+   missing Wi-Fi or unsynchronized time do not change the count or status.
 
 The Orb uses `blynk.cloud` by default; a regional hostname may be required
 if Blynk responds with HTTP 308. The HTTPS API request rate depends on the
@@ -140,14 +141,15 @@ README for node wiring, pairing, Hub controls, and Hub datastream setup.
 - **Orb 1 connection:** Its status label indicates the Orb's own
   Wi-Fi/Blynk connection. A separate `Hub: Online/Stale/Offline/Unknown`
   label uses the Hub-token `isHardwareConnected` response: `true` means
-  Online; consecutive `false` responses mean Stale for the first four and
-  Offline from the fifth. It starts Unknown and resets when the Hub token
-  changes or becomes invalid. Request errors, missing Wi-Fi, and
-  unsynchronized time produce Unknown and reset the consecutive count.
+  Online and `false` means Offline. The first two failed checks preserve the
+  previous status; the third sets Stale, and the twelfth sets Unknown.
+  A valid response resets the failure count. It starts Unknown and resets
+  when the Hub token changes or becomes invalid. Checks paused by missing
+  Wi-Fi or unsynchronized time do not change the status or count.
   A connected Hub may still have stopped publishing fresh data; Blynk may
   take time to detect disconnection.
 - **Node status:** When the Hub is Stale or Offline, known Node statuses
-  show Stale and their ages show `--:--`; Unknown statuses stay Unknown.
+  show Stale and their known ages continue to increase; Unknown statuses stay Unknown.
   Otherwise, Node screens follow their received contact values.
 - **Hub display receipt time:** `Updated` is the Orb's local receipt time
   of a successful Hub request in Los Angeles time, including daylight
@@ -164,12 +166,14 @@ README for node wiring, pairing, Hub controls, and Hub datastream setup.
   time for an old or restored report. The time can be `--:--` if the Hub
   had not synchronized its clock; `ONLINE --:--` shows `Unknown` on the Orb.
   The Orb also accepts `STALE` alone and legacy `OFFLINE` values. It displays
-  `Age HH:MM`, recalculated on each
-  poll, and shows `--:--` after 90 minutes or when contact is stale,
-  offline, or unknown. It recognizes unprefixed and prefixed 12-hour times
-  and legacy elapsed times. Clock times have minute precision and no date:
-  the 90-minute cutoff can be up to a minute early, and old saved online times can appear recent
-  after an Orb restart. Missing or unrecognized status shows `Unknown`.
+  `Age HH:MM`, recalculated on each poll and capped at `99:59`, including
+  when the Hub or Node is stale. A stale value with no time retains a
+  previously known time; without one, age shows `--:--`. Offline or
+  unrecognized contact values clear the stored age. It recognizes unprefixed
+  and prefixed 12-hour times and legacy elapsed times. Clock times have minute
+  precision and no date, so the age can be up to a minute early and an old
+  saved time can appear recent after an Orb restart. Missing or unrecognized
+  status shows `Unknown`.
 - **Clock:** The Hub and Orb synchronize time over the internet. A Hub
   reading received before clock synchronization can have `--:--` until a
   later report; the Orb waits for time synchronization before HTTPS polling.

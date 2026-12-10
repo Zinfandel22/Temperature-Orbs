@@ -24,24 +24,33 @@ enum class HubConnection {
 
 inline HubConnection decodeHubConnection(JsonVariantConst value) {
     if (!value.is<bool>()) return HubConnection::Unknown;
-    return value.as<bool>() ? HubConnection::Online : HubConnection::Stale;
+    return value.as<bool>() ? HubConnection::Online : HubConnection::Offline;
 }
 
 class HubConnectionTracker {
 public:
-    constexpr void reset() { disconnectedPolls_ = 0; }
+    constexpr void reset() {
+        failedChecks_ = 0;
+        status_ = HubConnection::Unknown;
+    }
+
+    constexpr HubConnection status() const { return status_; }
 
     constexpr HubConnection update(HubConnection observation) {
-        if (observation != HubConnection::Stale) {
-            reset();
-            return observation;
+        if (observation == HubConnection::Online || observation == HubConnection::Offline) {
+            failedChecks_ = 0;
+            status_ = observation;
+        } else {
+            if (failedChecks_ < 12) ++failedChecks_;
+            if (failedChecks_ >= 12) status_ = HubConnection::Unknown;
+            else if (failedChecks_ >= 3) status_ = HubConnection::Stale;
         }
-        if (disconnectedPolls_ < 5) ++disconnectedPolls_;
-        return disconnectedPolls_ == 5 ? HubConnection::Offline : HubConnection::Stale;
+        return status_;
     }
 
 private:
-    uint8_t disconnectedPolls_ = 0;
+    uint8_t failedChecks_ = 0;
+    HubConnection status_ = HubConnection::Unknown;
 };
 
 constexpr NodeStatus effectiveNodeStatus(HubConnection hub, NodeStatus node) {

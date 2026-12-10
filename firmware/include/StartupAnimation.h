@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-constexpr uint32_t startupAnimationDurationMs = 10000;
+constexpr uint32_t startupAnimationDurationMs = 15000;
 
 constexpr int32_t startupLogoX(uint32_t elapsedMs, uint16_t logoWidth,
                                uint16_t displayWidth, uint8_t displayIndex,

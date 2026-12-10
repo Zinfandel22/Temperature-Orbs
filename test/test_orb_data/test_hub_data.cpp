@@ -3,25 +3,32 @@
 
 constexpr bool hubConnectionTransitions() {
     HubConnectionTracker tracker;
-    for (int i = 0; i < 4; ++i) {
-        if (tracker.update(HubConnection::Stale) != HubConnection::Stale) return false;
-    }
-    if (tracker.update(HubConnection::Stale) != HubConnection::Offline) return false;
-    if (tracker.update(HubConnection::Stale) != HubConnection::Offline) return false;
+    if (tracker.status() != HubConnection::Unknown) return false;
     if (tracker.update(HubConnection::Online) != HubConnection::Online) return false;
-    for (int i = 0; i < 4; ++i) {
-        if (tracker.update(HubConnection::Stale) != HubConnection::Stale) return false;
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Online) return false;
+    if (tracker.status() != HubConnection::Online) return false;
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Online) return false;
+    for (int i = 0; i < 20; ++i) {
+        if (tracker.status() != HubConnection::Online) return false;
+    }
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Stale) return false;
+    for (int i = 3; i < 11; ++i) {
+        if (tracker.update(HubConnection::Unknown) != HubConnection::Stale) return false;
     }
     if (tracker.update(HubConnection::Unknown) != HubConnection::Unknown) return false;
-    for (int i = 0; i < 4; ++i) {
-        if (tracker.update(HubConnection::Stale) != HubConnection::Stale) return false;
-    }
-    if (tracker.update(HubConnection::Stale) != HubConnection::Offline) return false;
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Unknown) return false;
+    if (tracker.update(HubConnection::Offline) != HubConnection::Offline) return false;
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Offline) return false;
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Offline) return false;
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Stale) return false;
+    if (tracker.update(HubConnection::Online) != HubConnection::Online) return false;
+    if (tracker.update(HubConnection::Unknown) != HubConnection::Online) return false;
     tracker.reset();
-    return tracker.update(HubConnection::Stale) == HubConnection::Stale;
+    return tracker.status() == HubConnection::Unknown &&
+           tracker.update(HubConnection::Unknown) == HubConnection::Unknown;
 }
 
-static_assert(hubConnectionTransitions(), "five consecutive disconnected Hub polls");
+static_assert(hubConnectionTransitions(), "Hub status failure thresholds and recovery");
 static_assert(effectiveNodeStatus(HubConnection::Stale, NodeStatus::Online) == NodeStatus::Stale,
               "disconnected Hub makes known online node stale");
 static_assert(effectiveNodeStatus(HubConnection::Offline, NodeStatus::Offline) == NodeStatus::Stale,
@@ -48,7 +55,7 @@ int main() {
     assert(!deserializeJson(document, "true"));
     assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Online);
     assert(!deserializeJson(document, "false"));
-    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Stale);
+    assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Offline);
     assert(!deserializeJson(document, R"("false")"));
     assert(decodeHubConnection(document.as<JsonVariantConst>()) == HubConnection::Unknown);
     assert(!deserializeJson(document, "null"));
