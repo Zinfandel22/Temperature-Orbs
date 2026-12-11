@@ -50,6 +50,15 @@ static_assert(temperatureScaleDegrees(30) == 0, "scale minimum");
 static_assert(temperatureScaleDegrees(70) == 135, "scale midpoint");
 static_assert(temperatureScaleDegrees(110) == 270, "scale maximum");
 static_assert(temperatureScaleDegrees(120) == 270, "clamp above 110 F");
+static_assert(temperatureScaleDegrees(49, temperatureScales[1]) == 0, "50-90 lower clamp");
+static_assert(temperatureScaleDegrees(70, temperatureScales[1]) == 135, "50-90 midpoint");
+static_assert(temperatureScaleDegrees(91, temperatureScales[1]) == 270, "50-90 upper clamp");
+static_assert(temperatureScaleDegrees(60, temperatureScales[2]) == 135, "40-80 midpoint");
+static_assert(temperatureScaleDegrees(80, temperatureScales[2]) == 270, "40-80 maximum");
+static_assert(temperatureScaleDegrees(50, temperatureScales[3]) == 135, "30-70 midpoint");
+static_assert(temperatureScaleDegrees(70, temperatureScales[3]) == 270, "30-70 maximum");
+static_assert(nextTemperatureScale(0) == 1 && nextTemperatureScale(1) == 2 &&
+              nextTemperatureScale(2) == 3 && nextTemperatureScale(3) == 0, "cycle all scales");
 static_assert(isValidHubToken("0123456789abcdefghijABCDEFGHIJ-_"), "valid Hub token");
 static_assert(!isValidHubToken(nullptr), "null Hub token");
 static_assert(!isValidHubToken(""), "empty Hub token");

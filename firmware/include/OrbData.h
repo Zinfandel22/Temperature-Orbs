@@ -192,8 +192,22 @@ constexpr bool isLowBatteryPercentage(int percentage) {
     return percentage < 10;
 }
 
-constexpr int temperatureScaleDegrees(double fahrenheit) {
-    return fahrenheit <= 30.0 ? 0 :
-           fahrenheit >= 110.0 ? 270 :
-           static_cast<int>((fahrenheit - 30.0) * 270.0 / 80.0);
+struct TemperatureScale {
+    int minimum;
+    int maximum;
+};
+
+constexpr TemperatureScale temperatureScales[] = {
+    {30, 110}, {50, 90}, {40, 80}, {30, 70}
+};
+constexpr size_t temperatureScaleCount = sizeof(temperatureScales) / sizeof(temperatureScales[0]);
+
+constexpr size_t nextTemperatureScale(size_t current) {
+    return (current + 1) % temperatureScaleCount;
+}
+
+constexpr int temperatureScaleDegrees(double fahrenheit, TemperatureScale scale = temperatureScales[0]) {
+    return fahrenheit <= scale.minimum ? 0 :
+           fahrenheit >= scale.maximum ? 270 :
+           static_cast<int>((fahrenheit - scale.minimum) * 270.0 / (scale.maximum - scale.minimum));
 }

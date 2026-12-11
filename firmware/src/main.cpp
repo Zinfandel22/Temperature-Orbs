@@ -76,10 +76,16 @@ struct OrbDisplay {
     lv_obj_t* contact;
     lv_obj_t* status;
     lv_obj_t* hubConnection;
+    lv_obj_t* scaleMinimum;
+    lv_obj_t* scaleMidpoint;
+    lv_obj_t* scaleMaximum;
+    double temperatureValue;
+    bool hasTemperature;
     int scaleDegrees;
 };
 
 OrbDisplay orbs[displayCount];
+size_t currentTemperatureScale = 0;
 lv_obj_t* startupLayers[displayCount] = {};
 lv_obj_t* startupImages[displayCount] = {};
 lv_img_dsc_t startupLogo = {};
@@ -613,10 +619,11 @@ void drawTemperatureScale(lv_event_t* event) {
     constexpr int startAngle = 135;
     constexpr int segmentCount = 8;
     constexpr int sweep = 270;
-    constexpr int temperatureRangeF = 80;
+    const int temperatureRangeF = temperatureScales[currentTemperatureScale].maximum -
+                                  temperatureScales[currentTemperatureScale].minimum;
     constexpr int pointerRangeF = 2;
-    constexpr int pointerSweep = (pointerRangeF * sweep + temperatureRangeF / 2) /
-                                 temperatureRangeF;
+    const int pointerSweep = (pointerRangeF * sweep + temperatureRangeF / 2) /
+                             temperatureRangeF;
     const int pointerStart = orb.scaleDegrees - pointerSweep;
     for (int i = 0; i < segmentCount; ++i) {
         const int start = i * sweep / segmentCount;
@@ -648,6 +655,19 @@ lv_obj_t* createLabel(lv_obj_t* screen, const lv_font_t* font, int y, const char
     lv_label_set_text(label, text);
     lv_obj_align(label, LV_ALIGN_TOP_MID, 0, y);
     return label;
+}
+
+void updateTemperatureScale() {
+    const TemperatureScale scale = temperatureScales[currentTemperatureScale];
+    for (OrbDisplay& orb : orbs) {
+        lv_label_set_text_fmt(orb.scaleMinimum, "%d", scale.minimum);
+        lv_label_set_text_fmt(orb.scaleMidpoint, "%d", (scale.minimum + scale.maximum) / 2);
+        lv_label_set_text_fmt(orb.scaleMaximum, "%d", scale.maximum);
+        if (orb.hasTemperature) {
+            orb.scaleDegrees = temperatureScaleDegrees(orb.temperatureValue, scale);
+        }
+        lv_obj_invalidate(orb.screen);
+    }
 }
 
 bool parseNumber(const char* text, double& value) {
@@ -690,7 +710,9 @@ void updateReading(uint16_t pin, const char* text, HubConnection connection) {
     case OrbField::Temperature: {
         snprintf(formatted, sizeof(formatted), "%.1f \xC2\xB0" "F", value);
         lv_label_set_text(orb.temperature, formatted);
-        orb.scaleDegrees = temperatureScaleDegrees(value);
+        orb.temperatureValue = value;
+        orb.hasTemperature = true;
+        orb.scaleDegrees = temperatureScaleDegrees(value, temperatureScales[currentTemperatureScale]);
         lv_obj_invalidate(orb.screen);
         break;
     }
@@ -773,6 +795,21 @@ void initializeDisplays() {
         orb.status = createLabel(orb.screen, &lv_font_montserrat_14, 193,
                                  i == 0 ? "Starting..." : "Unknown");
         if (i != 0) setStatusLabel(orb.status, "Unknown");
+
+        orb.scaleMinimum = lv_label_create(orb.screen);
+        lv_obj_set_style_text_font(orb.scaleMinimum, &lv_font_montserrat_14, 0);
+        lv_label_set_text_fmt(orb.scaleMinimum, "%d", temperatureScales[currentTemperatureScale].minimum);
+        lv_obj_align(orb.scaleMinimum, LV_ALIGN_BOTTOM_MID, -55, -18);
+        orb.scaleMidpoint = lv_label_create(orb.screen);
+        lv_obj_set_style_text_font(orb.scaleMidpoint, &lv_font_montserrat_14, 0);
+        lv_label_set_text_fmt(orb.scaleMidpoint, "%d",
+                              (temperatureScales[currentTemperatureScale].minimum +
+                               temperatureScales[currentTemperatureScale].maximum) / 2);
+        lv_obj_align(orb.scaleMidpoint, LV_ALIGN_TOP_MID, 0, 17);
+        orb.scaleMaximum = lv_label_create(orb.screen);
+        lv_obj_set_style_text_font(orb.scaleMaximum, &lv_font_montserrat_14, 0);
+        lv_label_set_text_fmt(orb.scaleMaximum, "%d", temperatureScales[currentTemperatureScale].maximum);
+        lv_obj_align(orb.scaleMaximum, LV_ALIGN_BOTTOM_MID, 55, -18);
     }
 }
 
@@ -920,6 +957,11 @@ void setup() {
     middleButton.setup(BUTTON_MIDDLE_PIN, BUTTON_MODE, false);
     middleButton.attachPress([]() {
         Serial.printf("Middle button pressed (GPIO %d)\n", BUTTON_MIDDLE_PIN);
+        currentTemperatureScale = nextTemperatureScale(currentTemperatureScale);
+        updateTemperatureScale();
+        Serial.printf("Temperature scale: %d-%d F\n",
+                      temperatureScales[currentTemperatureScale].minimum,
+                      temperatureScales[currentTemperatureScale].maximum);
     });
     pinMode(BUTTON_RIGHT_PIN, BUTTON_MODE);
     rightButton.attachPress([]() {

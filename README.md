@@ -18,9 +18,11 @@ The source logo is `firmware/assets/startup_logo.png`; after changing it,
 regenerate the embedded image with Pillow installed:
 `python scripts/convert_startup_logo.py firmware/assets/startup_logo.png firmware/assets/startup_logo.bin`.
 Temperatures arrive in Fahrenheit and are displayed without conversion. The segmented
-scale fills clockwise from 30 to 110 F and clamps at either end; the numeric
+scale fills clockwise and clamps at either end; the numeric
 reading still shows the actual temperature outside that range. Readings start
-as placeholders. Orb 1's status line shows this device's Wi-Fi/Blynk
+as placeholders. The middle button cycles all five scales through 30-110,
+50-90, 40-80, and 30-70 F; the selected endpoints and midpoint appear on each screen.
+The scale resets to 30-110 F after a restart. Orb 1's status line shows this device's Wi-Fi/Blynk
 connection state; `Online` means the Orbs are connected to Blynk. The most
 recent readings remain visible when disconnected and may be stale.
 Orb 1 also shows the Hub's Blynk connection status. It starts Unknown and
@@ -117,8 +119,8 @@ backlights as required by the module. The GPIO signals are 3.3 V.
 
 The Blynk.Edgent reset button uses the left button on GPIO 26; the middle
 button is GPIO 27 and the right button is GPIO 14. All three debounced button
-presses are logged to the serial monitor; the middle button has no other
-function. **Do not connect ESP32 GPIO inputs directly to
+presses are logged to the serial monitor; the middle button changes the
+temperature scale. **Do not connect ESP32 GPIO inputs directly to
 5 V.** The configured internal pulldown expects buttons to connect to 3.3 V.
 The existing diagram illustrates the signal connections but uses ILI9341
 displays and shows 5 V buttons; it is not a GC9A01 simulation or a safe
@@ -154,6 +156,12 @@ in the Orb device's V101 datastream for HTTPS polling.
    pio run -e TempOrbs -t upload
    pio device monitor -b 115200
    ```
+
+   The build also creates `.pio/build/TempOrbs/firmware_merged.bin`, containing
+   the bootloader, partition table, boot data, and application. Flash this
+   merged file at address `0x0` on a 4 MB ESP32 DOIT DevKit V1. It overwrites
+   the NVS provisioning area; the device must be provisioned again. The
+   filesystem and core-dump partitions are not included.
 
 5. On first startup, Orb 1 shows `Add in Blynk app`; the node statuses show
    `Unknown` until their contact values are received. Enable Bluetooth
@@ -215,3 +223,22 @@ lwIP core lock to prevent an assertion while SNTP is active.
 The pin defaults and SPI clock are in `firmware/config/config.system.h`.
 LVGL settings are in `platformio.ini`. Display initialization, the LVGL UI,
 and Blynk handlers are in `firmware/src/main.cpp`.
+
+## Browser firmware installer
+
+The GitHub Pages installer uses ESP Web Tools and Web Serial. In repository
+settings, configure Pages to use **GitHub Actions**, then run the
+**Publish firmware installer** workflow manually from the desired committed
+branch. The workflow builds that commit and publishes the installer and merged
+firmware together. Local uncommitted settings are not included.
+
+The published binary is public wherever the Pages site is public. Review
+`firmware/config/BlynkSettings.h` and other build settings before publishing;
+never embed credentials or tokens. The published firmware must contain the
+intended Blynk template settings.
+
+Open the deployed HTTPS Pages URL in Chrome or Edge on a computer, connect the
+ESP32 by USB, and select **Connect and install**. Installation overwrites saved
+Wi-Fi and Blynk credentials; provision the device again using the Blynk app.
+The installer loads ESP Web Tools from unpkg; an internet connection is
+required.
