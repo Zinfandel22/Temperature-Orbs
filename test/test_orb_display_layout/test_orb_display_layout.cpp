@@ -3,28 +3,27 @@
 using namespace orbDisplayLayout;
 
 static_assert(fitsScreen(temperature), "temperature stays within display");
-static_assert(fitsScreen(average), "average stays within display");
-static_assert(fitsScreen(humidity), "humidity stays within display");
-static_assert(fitsScreen(minimumMaximum), "minimum and maximum stay within display");
-static_assert(fitsScreen(humidityCaption), "humidity caption stays within display");
-static_assert(fitsScreen(lowerRows), "lower status rows stay within display");
-static_assert(!intersects(average, humidity), "average does not overlap humidity value");
-static_assert(!intersects(minimumMaximum, humidity), "extremes do not overlap humidity value");
-static_assert(!intersects(average, minimumMaximum), "statistic blocks do not overlap");
-static_assert(!intersects(average, temperature), "average clears temperature value");
-static_assert(!intersects(minimumMaximum, temperature), "extremes clear temperature value");
-static_assert(!intersects(average, humidityCaption), "average clears humidity caption");
-static_assert(!intersects(minimumMaximum, humidityCaption), "extremes clear humidity caption");
-static_assert(!intersects(average, lowerRows), "average clears lower status rows");
-static_assert(!intersects(minimumMaximum, lowerRows), "extremes clear lower status rows");
+static_assert(minimum.x + minimum.width == average.x &&
+              average.x + average.width == maximum.x &&
+              minimum.width == average.width && average.width == maximum.width,
+              "Min, Avg, Max are evenly spaced left to right");
+static_assert(minimum.y == average.y && average.y == maximum.y,
+              "statistics share the same rows");
+static_assert(!intersects(temperature, minimum) && !intersects(temperature, average) &&
+              !intersects(temperature, maximum), "statistics clear temperature");
+static_assert(!intersects(humidity, minimum) && !intersects(humidity, average) &&
+              !intersects(humidity, maximum), "statistics clear humidity");
+static_assert(!intersects(humidity, connection) && !intersects(connection, contact) &&
+              !intersects(contact, status), "humidity and lower rows do not overlap");
+static_assert(!intersects(status, scaleMinimum) && !intersects(status, scaleMaximum),
+              "status clears bottom scale labels");
 
 constexpr int statisticLineHeight = 16;
-static_assert(average.height >= 2 * statisticLineHeight, "average fits two font 14 lines");
-static_assert(minimumMaximum.height >= 3 * statisticLineHeight, "extremes fit three font 14 lines");
-static_assert(average.width >= 59, "average fits negative and three-digit values");
-static_assert(minimumMaximum.width >= 61, "extremes fit the Min/Max header");
+static_assert(minimum.height >= 2 * statisticLineHeight &&
+              average.height >= 2 * statisticLineHeight &&
+              maximum.height >= 2 * statisticLineHeight, "statistics fit value and label");
+static_assert(minimum.width >= 59, "statistics fit negative and three-digit values");
 static_assert(humidity.width >= 83, "humidity fits 100.0 percent at font 22");
-static_assert(humidityCaption.width >= 72, "humidity caption fits font 14");
 
 constexpr bool insideScale(int x, int y) {
     return (x - 120) * (x - 120) + (y - 120) * (y - 120) <= 105 * 105;
@@ -37,7 +36,27 @@ constexpr bool clearsScale(Bounds bounds) {
            insideScale(bounds.x + bounds.width - 1, bounds.y + bounds.height - 1);
 }
 
-static_assert(clearsScale(average), "average clears radial scale");
-static_assert(clearsScale(minimumMaximum), "extremes clear radial scale");
+static_assert(clearsScale(minimum) && clearsScale(average) && clearsScale(maximum),
+              "statistics clear radial scale");
+static_assert(clearsScale(humidity) && clearsScale(connection) && clearsScale(contact),
+              "humidity and upper rows clear radial scale");
+
+constexpr bool insideDisplay(int x, int y) {
+    return (x - 120) * (x - 120) + (y - 120) * (y - 120) <= 118 * 118;
+}
+
+constexpr bool insideDisplay(Bounds bounds) {
+    return fitsScreen(bounds) &&
+           insideDisplay(bounds.x, bounds.y) &&
+           insideDisplay(bounds.x + bounds.width - 1, bounds.y) &&
+           insideDisplay(bounds.x, bounds.y + bounds.height - 1) &&
+           insideDisplay(bounds.x + bounds.width - 1, bounds.y + bounds.height - 1);
+}
+
+static_assert(insideDisplay(status) && insideDisplay(scaleMinimum) && insideDisplay(scaleMaximum),
+              "lower text stays within the circular display");
+static_assert(status.y - 120 >= 120 - status.x - 1 &&
+              status.y - 120 >= status.x + status.width - 1 - 120 - 1,
+              "status clears the lower gap between radial scale ends");
 
 int main() {}

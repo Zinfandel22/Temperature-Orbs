@@ -12,11 +12,15 @@ struct Bounds {
 constexpr int screenWidth = 240;
 constexpr int screenHeight = 240;
 constexpr Bounds temperature = {31, 55, 178, 48};
-constexpr Bounds average = {18, 111, 59, 32};
-constexpr Bounds humidity = {77, 105, 83, 24};
-constexpr Bounds minimumMaximum = {160, 103, 61, 48};
-constexpr Bounds humidityCaption = {77, 137, 83, 17};
-constexpr Bounds lowerRows = {31, 154, 178, 56};
+constexpr Bounds minimum = {30, 103, 60, 32};
+constexpr Bounds average = {90, 103, 60, 32};
+constexpr Bounds maximum = {150, 103, 60, 32};
+constexpr Bounds humidity = {78, 135, 84, 26};
+constexpr Bounds connection = {46, 161, 148, 16};
+constexpr Bounds contact = {46, 177, 148, 16};
+constexpr Bounds status = {46, 193, 148, 16};
+constexpr Bounds scaleMinimum = {67, 210, 26, 16};
+constexpr Bounds scaleMaximum = {147, 210, 26, 16};
 
 constexpr bool intersects(Bounds left, Bounds right) {
     return left.x < right.x + right.width && right.x < left.x + left.width &&
