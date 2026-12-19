@@ -18,7 +18,7 @@ constexpr Bounds maximum = {150, 103, 60, 32};
 constexpr Bounds humidity = {78, 135, 84, 26};
 constexpr Bounds connection = {46, 161, 148, 16};
 constexpr Bounds contact = {46, 177, 148, 16};
-constexpr Bounds status = {46, 193, 148, 16};
+constexpr Bounds status = {46, 194, 148, 16};
 constexpr Bounds scaleMinimum = {67, 210, 26, 16};
 constexpr Bounds scaleMaximum = {147, 210, 26, 16};
 

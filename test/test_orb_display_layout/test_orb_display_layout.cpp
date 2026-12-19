@@ -55,8 +55,8 @@ constexpr bool insideDisplay(Bounds bounds) {
 
 static_assert(insideDisplay(status) && insideDisplay(scaleMinimum) && insideDisplay(scaleMaximum),
               "lower text stays within the circular display");
-static_assert(status.y - 120 >= 120 - status.x - 1 &&
-              status.y - 120 >= status.x + status.width - 1 - 120 - 1,
+static_assert(status.y - 120 >= 120 - status.x &&
+              status.y - 120 >= status.x + status.width - 1 - 120,
               "status clears the lower gap between radial scale ends");
 
 int main() {}
