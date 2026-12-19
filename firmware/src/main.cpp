@@ -609,6 +609,11 @@ void serviceHubResults() {
     }
 }
 
+void formatStatistic(char* text, size_t size, float value) {
+    snprintf(text, size, fabs(value) < 1000 ? "%.1f" : "%.1e",
+             static_cast<double>(value));
+}
+
 void serviceTemperatureHistory(uint32_t now) {
     static uint32_t lastService = 0;
     if (uint32_t(now - lastService) < 1000) return;
@@ -622,10 +627,14 @@ void serviceTemperatureHistory(uint32_t now) {
         if (!temperatureHistories[i].update(now, fresh, orbs[i].temperatureValue)) continue;
         const TemperatureHistory::Statistics stats = temperatureHistories[i].statistics();
         if (stats.count) {
+            char average[16], minimum[16], maximum[16];
+            formatStatistic(average, sizeof(average), stats.average);
+            formatStatistic(minimum, sizeof(minimum), stats.minimum);
+            formatStatistic(maximum, sizeof(maximum), stats.maximum);
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText),
-                     "Avg\n%.1f", static_cast<double>(stats.average));
-            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText), "Min/Max\n%.1f\n%.1f",
-                     static_cast<double>(stats.minimum), static_cast<double>(stats.maximum));
+                     "Avg\n%s", average);
+            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
+                     "Min/Max\n%s\n%s", minimum, maximum);
         } else {
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText), "Avg\n--.-");
             snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText), "Min/Max\n--.-\n--.-");
@@ -835,14 +844,14 @@ void initializeDisplays() {
         createLabel(orb.screen, &lv_font_montserrat_14, 33, title);
         orb.temperature = createLabel(orb.screen, &lv_font_montserrat_40, 55, "--.- \xC2\xB0" "F");
         orb.humidity = createLabel(orb.screen, &lv_font_montserrat_28, 105, "--.- %");
-        orb.average = createLabel(orb.screen, &lv_font_montserrat_10, 106, "Avg\n--.-");
+        orb.average = createLabel(orb.screen, &lv_font_montserrat_10, 134, "Avg\n--.-");
         lv_label_set_long_mode(orb.average, LV_LABEL_LONG_CLIP);
-        lv_obj_set_width(orb.average, 58);
-        lv_obj_align(orb.average, LV_ALIGN_TOP_LEFT, 15, 106);
-        orb.minimumMaximum = createLabel(orb.screen, &lv_font_montserrat_10, 106, "Min/Max\n--.-\n--.-");
+        lv_obj_set_width(orb.average, 55);
+        lv_obj_align(orb.average, LV_ALIGN_TOP_LEFT, 15, 134);
+        orb.minimumMaximum = createLabel(orb.screen, &lv_font_montserrat_10, 134, "Min/Max\n--.-\n--.-");
         lv_label_set_long_mode(orb.minimumMaximum, LV_LABEL_LONG_CLIP);
-        lv_obj_set_width(orb.minimumMaximum, 58);
-        lv_obj_align(orb.minimumMaximum, LV_ALIGN_TOP_RIGHT, -15, 106);
+        lv_obj_set_width(orb.minimumMaximum, 55);
+        lv_obj_align(orb.minimumMaximum, LV_ALIGN_TOP_RIGHT, -15, 134);
         snprintf(orb.averageText, sizeof(orb.averageText), "Avg\n--.-");
         snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText), "Min/Max\n--.-\n--.-");
         lv_label_set_text_static(orb.average, orb.averageText);
