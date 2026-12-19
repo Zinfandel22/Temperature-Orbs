@@ -79,8 +79,9 @@ struct OrbDisplay {
     lv_obj_t* scaleMinimum;
     lv_obj_t* scaleMidpoint;
     lv_obj_t* scaleMaximum;
-    char averageText[32];
-    char minimumMaximumText[64];
+    char minimumText[16];
+    char averageText[16];
+    char maximumText[16];
     double temperatureValue;
     bool hasTemperature;
     int scaleDegrees;
@@ -623,18 +624,13 @@ void serviceTemperatureHistory(uint32_t now) {
         if (!temperatureHistories[i].update(now, fresh, orbs[i].temperatureValue)) continue;
         const TemperatureHistory::Statistics stats = temperatureHistories[i].statistics();
         if (stats.count) {
-            char average[16], minimum[16], maximum[16];
-            formatStatistic(average, sizeof(average), stats.average);
-            formatStatistic(minimum, sizeof(minimum), stats.minimum);
-            formatStatistic(maximum, sizeof(maximum), stats.maximum);
-            snprintf(orbs[i].averageText, sizeof(orbs[i].averageText),
-                     "Avg\n%s", average);
-            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
-                     "Min/Max\n%s\n%s", maximum, minimum);
+            formatStatistic(orbs[i].minimumText, sizeof(orbs[i].minimumText), stats.minimum);
+            formatStatistic(orbs[i].averageText, sizeof(orbs[i].averageText), stats.average);
+            formatStatistic(orbs[i].maximumText, sizeof(orbs[i].maximumText), stats.maximum);
         } else {
-            snprintf(orbs[i].averageText, sizeof(orbs[i].averageText), "Avg\n--.-");
-            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
-                     "Min/Max\n--.-\n--.-");
+            snprintf(orbs[i].minimumText, sizeof(orbs[i].minimumText), "--.-");
+            snprintf(orbs[i].averageText, sizeof(orbs[i].averageText), "--.-");
+            snprintf(orbs[i].maximumText, sizeof(orbs[i].maximumText), "--.-");
         }
         lv_obj_invalidate(orbs[i].screen);
     }
@@ -659,8 +655,8 @@ void serviceHubMirror() {
 }
 
 void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
-                   const orbDisplayLayout::Bounds& bounds, char* text,
-                   lv_color_t valueColor, lv_color_t secondaryValueColor) {
+                   const orbDisplayLayout::Bounds& bounds, const char* value,
+                   const char* caption, lv_color_t valueColor) {
     const lv_area_t area = {
         static_cast<lv_coord_t>(screen.x1 + bounds.x),
         static_cast<lv_coord_t>(screen.y1 + bounds.y),
@@ -676,22 +672,12 @@ void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
     label.font = &lv_font_montserrat_14;
     label.align = LV_TEXT_ALIGN_CENTER;
     label.flag = LV_TEXT_FLAG_EXPAND;
-    const lv_coord_t lineHeight = label.font->line_height + label.line_space;
-    unsigned lineNumber = 0;
-    char* line = text;
-    while (true) {
-        char* newline = strchr(line, '\n');
-        if (newline) *newline = '\0';
-        label.color = lineNumber == 0 ? lv_color_white() :
-            (lineNumber == 1 ? valueColor : secondaryValueColor);
-        lv_area_t lineArea = area;
-        lineArea.y1 = static_cast<lv_coord_t>(area.y1 + lineNumber * lineHeight);
-        lv_draw_label(ctx, &label, &lineArea, line, nullptr);
-        if (!newline) break;
-        *newline = '\n';
-        line = newline + 1;
-        ++lineNumber;
-    }
+    label.color = valueColor;
+    lv_draw_label(ctx, &label, &area, value, nullptr);
+    label.color = lv_color_white();
+    lv_area_t captionArea = area;
+    captionArea.y1 = static_cast<lv_coord_t>(area.y1 + label.font->line_height + label.line_space);
+    lv_draw_label(ctx, &label, &captionArea, caption, nullptr);
     ctx->clip_area = previousClip;
 }
 
@@ -739,10 +725,12 @@ void drawTemperatureScale(lv_event_t* event) {
                     startAngle + (pointerStart < 0 ? 0 : pointerStart),
                     startAngle + orb.scaleDegrees);
     }
+    drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::minimum,
+                  orb.minimumText, "Min", lv_color_hex(0x0080ff));
     drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::average,
-                  orb.averageText, lv_color_hex(0xffa500), lv_color_hex(0xffa500));
-    drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::minimumMaximum,
-                  orb.minimumMaximumText, lv_color_hex(0xff0000), lv_color_hex(0x0080ff));
+                  orb.averageText, "Avg", lv_color_hex(0xffa500));
+    drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::maximum,
+                  orb.maximumText, "Max", lv_color_hex(0xff0000));
 }
 
 lv_obj_t* createLabel(lv_obj_t* screen, const lv_font_t* font, int y, const char* text) {
@@ -753,6 +741,14 @@ lv_obj_t* createLabel(lv_obj_t* screen, const lv_font_t* font, int y, const char
     lv_obj_set_style_text_font(label, font, 0);
     lv_label_set_text(label, text);
     lv_obj_align(label, LV_ALIGN_TOP_MID, 0, y);
+    return label;
+}
+
+lv_obj_t* createBoundedLabel(lv_obj_t* screen, const lv_font_t* font,
+                             const orbDisplayLayout::Bounds& bounds, const char* text) {
+    lv_obj_t* label = createLabel(screen, font, bounds.y, text);
+    lv_obj_set_width(label, bounds.width);
+    lv_obj_align(label, LV_ALIGN_TOP_LEFT, bounds.x, bounds.y);
     return label;
 }
 
@@ -882,46 +878,39 @@ void initializeDisplays() {
         orb.temperature = createLabel(orb.screen, &lv_font_montserrat_40,
                                       orbDisplayLayout::temperature.y, "--.- \xC2\xB0" "F");
         lv_obj_set_width(orb.temperature, orbDisplayLayout::temperature.width);
-        orb.humidity = createLabel(orb.screen, &lv_font_montserrat_22,
-                                   orbDisplayLayout::humidity.y, "--.- %");
-        lv_obj_set_width(orb.humidity, orbDisplayLayout::humidity.width);
-        lv_obj_align(orb.humidity, LV_ALIGN_TOP_LEFT,
-                     orbDisplayLayout::humidity.x, orbDisplayLayout::humidity.y);
-        snprintf(orb.averageText, sizeof(orb.averageText), "Avg\n--.-");
-        snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText),
-                 "Min/Max\n--.-\n--.-");
-        lv_obj_t* humidityCaption = createLabel(orb.screen, &lv_font_montserrat_14,
-                                              orbDisplayLayout::humidityCaption.y, "HUMIDITY");
-        lv_obj_set_width(humidityCaption, orbDisplayLayout::humidityCaption.width);
-        lv_obj_align(humidityCaption, LV_ALIGN_TOP_LEFT, orbDisplayLayout::humidityCaption.x,
-                     orbDisplayLayout::humidityCaption.y);
+        orb.humidity = createBoundedLabel(orb.screen, &lv_font_montserrat_22,
+                                          orbDisplayLayout::humidity, "--.- %");
+        snprintf(orb.minimumText, sizeof(orb.minimumText), "--.-");
+        snprintf(orb.averageText, sizeof(orb.averageText), "--.-");
+        snprintf(orb.maximumText, sizeof(orb.maximumText), "--.-");
         if (i != 0) {
-            orb.battery = createLabel(orb.screen, &lv_font_montserrat_14, 154, "Battery --%");
+            orb.battery = createBoundedLabel(orb.screen, &lv_font_montserrat_14,
+                                             orbDisplayLayout::connection, "Battery --%");
         } else {
-            orb.hubConnection = createLabel(orb.screen, &lv_font_montserrat_14, 154,
-                                            "Hub: Unknown");
+            orb.hubConnection = createBoundedLabel(orb.screen, &lv_font_montserrat_14,
+                                                   orbDisplayLayout::connection, "Hub: Unknown");
             setHubConnectionLabel(HubConnection::Unknown);
         }
-        orb.contact = createLabel(orb.screen, &lv_font_montserrat_14, 172,
-                                  i == 0 ? "Updated --:--" : "Age --:--");
-        orb.status = createLabel(orb.screen, &lv_font_montserrat_14, 193,
-                                 i == 0 ? "Starting..." : "Unknown");
+        orb.contact = createBoundedLabel(orb.screen, &lv_font_montserrat_14,
+                                         orbDisplayLayout::contact,
+                                         i == 0 ? "Updated --:--" : "Age --:--");
+        orb.status = createBoundedLabel(orb.screen, &lv_font_montserrat_14,
+                                        orbDisplayLayout::status,
+                                        i == 0 ? "Starting..." : "Unknown");
         if (i != 0) setStatusLabel(orb.status, "Unknown");
 
-        orb.scaleMinimum = lv_label_create(orb.screen);
-        lv_obj_set_style_text_font(orb.scaleMinimum, &lv_font_montserrat_14, 0);
+        orb.scaleMinimum = createBoundedLabel(orb.screen, &lv_font_montserrat_14,
+                                              orbDisplayLayout::scaleMinimum, "");
         lv_label_set_text_fmt(orb.scaleMinimum, "%d", temperatureScales[currentTemperatureScale].minimum);
-        lv_obj_align(orb.scaleMinimum, LV_ALIGN_BOTTOM_MID, -55, -18);
         orb.scaleMidpoint = lv_label_create(orb.screen);
         lv_obj_set_style_text_font(orb.scaleMidpoint, &lv_font_montserrat_14, 0);
         lv_label_set_text_fmt(orb.scaleMidpoint, "%d",
                               (temperatureScales[currentTemperatureScale].minimum +
                                temperatureScales[currentTemperatureScale].maximum) / 2);
         lv_obj_align(orb.scaleMidpoint, LV_ALIGN_TOP_MID, 0, 17);
-        orb.scaleMaximum = lv_label_create(orb.screen);
-        lv_obj_set_style_text_font(orb.scaleMaximum, &lv_font_montserrat_14, 0);
+        orb.scaleMaximum = createBoundedLabel(orb.screen, &lv_font_montserrat_14,
+                                              orbDisplayLayout::scaleMaximum, "");
         lv_label_set_text_fmt(orb.scaleMaximum, "%d", temperatureScales[currentTemperatureScale].maximum);
-        lv_obj_align(orb.scaleMaximum, LV_ALIGN_BOTTOM_MID, 55, -18);
     }
 }
 
