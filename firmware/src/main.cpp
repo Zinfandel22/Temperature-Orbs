@@ -605,7 +605,7 @@ void serviceHubResults() {
 void formatStatistic(char* text, size_t size, float value) {
     snprintf(text, size, fabs(value) < 1000 ? "%.1f" : "%.1e",
              static_cast<double>(value));
-    if (lv_txt_get_width(text, strlen(text), &lv_font_montserrat_14, 0,
+    if (lv_txt_get_width(text, strlen(text), &lv_font_montserrat_16, 0,
                          LV_TEXT_FLAG_NONE) > orbDisplayLayout::average.width) {
         snprintf(text, size, "%.0e", static_cast<double>(value));
     }
@@ -656,7 +656,7 @@ void serviceHubMirror() {
 
 void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
                    const orbDisplayLayout::Bounds& bounds, const char* value,
-                   const char* caption, lv_color_t valueColor) {
+                   const char* caption, lv_color_t captionColor) {
     const lv_area_t area = {
         static_cast<lv_coord_t>(screen.x1 + bounds.x),
         static_cast<lv_coord_t>(screen.y1 + bounds.y),
@@ -669,14 +669,15 @@ void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
     ctx->clip_area = &clip;
     lv_draw_label_dsc_t label;
     lv_draw_label_dsc_init(&label);
-    label.font = &lv_font_montserrat_14;
+    label.font = &lv_font_montserrat_16;
     label.align = LV_TEXT_ALIGN_CENTER;
     label.flag = LV_TEXT_FLAG_EXPAND;
-    label.color = valueColor;
-    lv_draw_label(ctx, &label, &area, value, nullptr);
     label.color = lv_color_white();
+    lv_draw_label(ctx, &label, &area, value, nullptr);
     lv_area_t captionArea = area;
     captionArea.y1 = static_cast<lv_coord_t>(area.y1 + label.font->line_height + label.line_space);
+    label.font = &lv_font_montserrat_14;
+    label.color = captionColor;
     lv_draw_label(ctx, &label, &captionArea, caption, nullptr);
     ctx->clip_area = previousClip;
 }

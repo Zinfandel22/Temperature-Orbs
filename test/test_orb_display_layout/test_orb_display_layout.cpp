@@ -10,9 +10,9 @@ static_assert(minimum.x + minimum.width == average.x &&
 static_assert(minimum.y == average.y && average.y == maximum.y,
               "statistics share the same rows");
 static_assert(minimum.x == 30 && average.x == 90 && maximum.x == 150 &&
-              minimum.y == 98 && minimum.height == 32 &&
-              average.height == 32 && maximum.height == 32,
-              "both statistics lines move up five pixels without changing columns");
+              minimum.y == 98 && minimum.height == 37 &&
+              average.height == 37 && maximum.height == 37,
+              "statistics leave room for both font lines without changing columns");
 static_assert(temperature.y + temperature.height - minimum.y == 5,
               "statistics overlap only the bottom five pixels of the temperature bounds");
 static_assert(!intersects(humidity, minimum) && !intersects(humidity, average) &&
@@ -25,10 +25,12 @@ static_assert(scaleMinimum.x == 67 && scaleMinimum.y == 210 &&
               scaleMaximum.x == 147 && scaleMaximum.y == 210,
               "scale labels stay at PR #8 positions because moving up overlaps status bounds");
 
-constexpr int statisticLineHeight = 16;
-static_assert(minimum.height >= 2 * statisticLineHeight &&
-              average.height >= 2 * statisticLineHeight &&
-              maximum.height >= 2 * statisticLineHeight, "statistics fit value and label");
+constexpr int statisticValueLineHeight = 19;
+constexpr int statisticCaptionLineHeight = 17;
+static_assert(minimum.height >= statisticValueLineHeight + statisticCaptionLineHeight + 1 &&
+              average.height >= statisticValueLineHeight + statisticCaptionLineHeight + 1 &&
+              maximum.height >= statisticValueLineHeight + statisticCaptionLineHeight + 1,
+              "statistics fit the Montserrat 16 value and Montserrat 14 caption");
 static_assert(minimum.width >= 59, "statistics fit negative and three-digit values");
 static_assert(humidity.width >= 83, "humidity fits 100.0 percent at font 22");
 
