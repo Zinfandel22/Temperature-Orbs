@@ -8,15 +8,10 @@ complete system, data flows, datastreams, and status limitations.
 
 An ESP32 starter project for five 240x240 GC9A01 displays, LVGL 8 and
 Blynk. Orb 1 displays the hub sensor; Orbs 2-5 display Nodes 1-4.
-At startup the logo scrolls right to left across Orbs 5–1 for ten seconds
-before the normal screens appear. The animation runs once during setup;
-button handling, networking, and Hub polling start afterward. The main loop
+Normal screens appear during startup. The main loop
 services buttons and networking between LVGL updates, which are scheduled at
 least 5 ms apart. It also yields one RTOS tick approximately every 10 ms so
 lower-priority system tasks can run.
-The source logo is `firmware/assets/startup_logo.png`; after changing it,
-regenerate the embedded image with Pillow installed:
-`python scripts/convert_startup_logo.py firmware/assets/startup_logo.png firmware/assets/startup_logo.bin`.
 Temperatures arrive in Fahrenheit and are displayed without conversion. The segmented
 scale fills clockwise and clamps at either end; the numeric
 reading still shows the actual temperature outside that range. Readings start
@@ -82,10 +77,19 @@ a recent sensor measurement; the contact-time limitations below also apply.
 
 The five fixed histories use 5,760 bytes for 720 floats and their 32-bit
 uptime timestamps, plus about 80 bytes of ring bookkeeping on ESP32. Fixed
-display text buffers add 480 bytes, plus label pointers and ten LVGL label
-objects allocated at display initialization. The small font also adds flash
-usage. No history is persisted, and statistics add no network requests or
-per-sample heap allocations; check available heap on hardware when using TLS.
+display text buffers add 480 bytes. Statistics are drawn by the existing
+screen callback rather than ten additional LVGL label objects. The small font
+adds flash usage. No history is persisted, and statistics add no network
+requests or per-sample heap allocations.
+
+Hub polling and mirroring reserve 25 bytes for each formatted numeric value
+and 64 for each contact string. Compared with 64 bytes for every value, this
+saves 1,404 static bytes in the two mirror copies and 700 bytes per poll result
+on ESP32 after alignment (including the queue item); the task's reserved stack
+size is unchanged.
+The startup animation and embedded 32,844-byte image are no longer used.
+The image occupied flash, and its temporary LVGL objects were already deleted,
+so removing it does not guarantee a corresponding steady-state heap gain.
 
 V10-V13 provide node status and contact time. Node screens show `Age HH:MM`,
 the elapsed time since the last report, recalculated on each Hub poll and
@@ -225,10 +229,24 @@ Hub polling uses a separate certificate-verified TLS 1.2 connection with a
 shared send/receive buffer to reduce memory usage alongside Blynk's connection.
 The polling task loads its trust anchors once and retains them for later polls;
 the serial monitor logs a successful load or a failure that will be retried.
+Every Hub request logs internal free heap and the largest contiguous block just
+before HTTPS, and again after the TCP receive buffer is allocated, immediately
+before TLS setup. At boot it logs the sizes of the history, mirror and poll
+result; display initialization and Blynk state changes also log heap sizes.
 If the Hub HTTPS connection fails, serial output includes the attempt duration,
 transport bytes received, and internal heap sizes before the attempt and after
 cleanup, along with whether TCP connected. It also logs the polling task's
 stack low-water mark.
+To compare on hardware, use the same device, credentials, Wi-Fi and Hub for
+main, the earlier PR firmware and this version; restart each, wait for Blynk
+Online, and capture the `RUNNING`, `after displays`, pre-HTTPS and pre-TLS
+free/largest-block logs plus both HTTPS results across several poll cycles.
+Repeat after running long enough to populate the history. Compare the minimum
+and largest blocks and task stack low-water marks, not only total free heap.
+TLS also needs contiguous allocations for its shared 8,192/512-byte buffers,
+certificate processing, and other networking state; exact peak demand and
+fragmentation must be measured on the device. These changes do not guarantee
+a successful handshake on every heap layout.
 The Hub TCP receive buffer is allocated before the TLS handshake to reduce
 failures caused by heap fragmentation during the handshake.
 Automatic Edgent core-dump upload is disabled because its additional TLS

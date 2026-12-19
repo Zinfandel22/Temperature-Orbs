@@ -35,7 +35,6 @@
 #include "HubData.h"
 #include "OrbDisplayLayout.h"
 #include "OrbData.h"
-#include "StartupAnimation.h"
 #include "TemperatureHistory.h"
 #include <ArduinoHttpClient.h>
 #include <ESP_SSLClient.h>
@@ -60,8 +59,6 @@ constexpr size_t drawBufferLines = 5;
 constexpr uint32_t syncIntervalMs = 10000;
 constexpr uint32_t readingFreshMs = 60000;
 constexpr uint32_t hubPollTaskStackBytes = 11264;
-extern const uint8_t startupLogoStart[] asm("_binary_firmware_assets_startup_logo_bin_start");
-extern const uint8_t startupLogoEnd[] asm("_binary_firmware_assets_startup_logo_bin_end");
 int displayPins[displayCount] = {
     SCREEN_1_CS, SCREEN_2_CS, SCREEN_3_CS, SCREEN_4_CS, SCREEN_5_CS
 };
@@ -75,8 +72,6 @@ struct OrbDisplay {
     lv_obj_t* screen;
     lv_obj_t* temperature;
     lv_obj_t* humidity;
-    lv_obj_t* average;
-    lv_obj_t* minimumMaximum;
     lv_obj_t* battery;
     lv_obj_t* contact;
     lv_obj_t* status;
@@ -96,13 +91,6 @@ TemperatureHistory temperatureHistories[displayCount];
 bool statisticsReadingValid[displayCount] = {};
 uint32_t statisticsReadingTime = 0;
 size_t currentTemperatureScale = 0;
-lv_obj_t* startupLayers[displayCount] = {};
-lv_obj_t* startupImages[displayCount] = {};
-lv_img_dsc_t startupLogo = {};
-bool startupAnimationActive = false;
-bool startupAnimationStarted = false;
-uint32_t startupAnimationStartMs = 0;
-uint32_t startupAnimationFrameMs = 0;
 NodeAge nodeAges[displayCount - 1];
 NodeStatus nodeStatuses[displayCount - 1] = {};
 bool edgentStarted = false;
@@ -172,6 +160,7 @@ public:
             Serial.println("Hub TCP receive buffer initialization failed or connection closed");
             return 0;
         }
+        logHeap("Hub TCP ready before TLS");
         return 1;
     }
 
@@ -209,6 +198,8 @@ bool requestHub(HttpClient& http, HubTransport& transport, const char* endpoint,
     constexpr uint32_t heapCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     const size_t freeBefore = heap_caps_get_free_size(heapCaps);
     const size_t largestBefore = heap_caps_get_largest_free_block(heapCaps);
+    Serial.printf("Hub %s before HTTPS/TLS: %u internal free, %u largest block\n",
+                  endpoint, static_cast<unsigned>(freeBefore), static_cast<unsigned>(largestBefore));
     transport.resetDiagnostics();
     const uint32_t started = millis();
     const int requestResult = http.get(path);
@@ -641,8 +632,7 @@ void serviceTemperatureHistory(uint32_t now) {
             snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
                      "Min --.-\nMax --.-");
         }
-        lv_label_set_text_static(orbs[i].average, orbs[i].averageText);
-        lv_label_set_text_static(orbs[i].minimumMaximum, orbs[i].minimumMaximumText);
+        lv_obj_invalidate(orbs[i].screen);
     }
 }
 
@@ -662,6 +652,28 @@ void serviceHubMirror() {
         lastMirrorWriteMs = millis();
         return;
     }
+}
+
+void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
+                   const orbDisplayLayout::Bounds& bounds, const char* text) {
+    const lv_area_t area = {
+        static_cast<lv_coord_t>(screen.x1 + bounds.x),
+        static_cast<lv_coord_t>(screen.y1 + bounds.y),
+        static_cast<lv_coord_t>(screen.x1 + bounds.x + bounds.width - 1),
+        static_cast<lv_coord_t>(screen.y1 + bounds.y + bounds.height - 1)
+    };
+    lv_area_t clip;
+    if (!_lv_area_intersect(&clip, ctx->clip_area, &area)) return;
+    const lv_area_t* previousClip = ctx->clip_area;
+    ctx->clip_area = &clip;
+    lv_draw_label_dsc_t label;
+    lv_draw_label_dsc_init(&label);
+    label.font = &lv_font_montserrat_10;
+    label.color = lv_color_white();
+    label.align = LV_TEXT_ALIGN_CENTER;
+    label.flag = LV_TEXT_FLAG_EXPAND;
+    lv_draw_label(ctx, &label, &area, text, nullptr);
+    ctx->clip_area = previousClip;
 }
 
 void drawTemperatureScale(lv_event_t* event) {
@@ -708,6 +720,9 @@ void drawTemperatureScale(lv_event_t* event) {
                     startAngle + (pointerStart < 0 ? 0 : pointerStart),
                     startAngle + orb.scaleDegrees);
     }
+    drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::average, orb.averageText);
+    drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::minimumMaximum,
+                  orb.minimumMaximumText);
 }
 
 lv_obj_t* createLabel(lv_obj_t* screen, const lv_font_t* font, int y, const char* text) {
@@ -851,24 +866,9 @@ void initializeDisplays() {
                                    orbDisplayLayout::humidity.y, "--.- %");
         lv_obj_set_width(orb.humidity, orbDisplayLayout::humidity.width);
         lv_obj_align(orb.humidity, LV_ALIGN_TOP_MID, 0, orbDisplayLayout::humidity.y);
-        orb.average = createLabel(orb.screen, &lv_font_montserrat_10,
-                                  orbDisplayLayout::average.y, "Avg\n--.-");
-        lv_label_set_long_mode(orb.average, LV_LABEL_LONG_CLIP);
-        lv_obj_set_width(orb.average, orbDisplayLayout::average.width);
-        lv_obj_align(orb.average, LV_ALIGN_TOP_LEFT, orbDisplayLayout::average.x,
-                     orbDisplayLayout::average.y);
-        orb.minimumMaximum = createLabel(orb.screen, &lv_font_montserrat_10,
-                                         orbDisplayLayout::minimumMaximum.y,
-                                         "Min --.-\nMax --.-");
-        lv_label_set_long_mode(orb.minimumMaximum, LV_LABEL_LONG_CLIP);
-        lv_obj_set_width(orb.minimumMaximum, orbDisplayLayout::minimumMaximum.width);
-        lv_obj_align(orb.minimumMaximum, LV_ALIGN_TOP_LEFT,
-                     orbDisplayLayout::minimumMaximum.x, orbDisplayLayout::minimumMaximum.y);
         snprintf(orb.averageText, sizeof(orb.averageText), "Avg\n--.-");
         snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText),
                  "Min --.-\nMax --.-");
-        lv_label_set_text_static(orb.average, orb.averageText);
-        lv_label_set_text_static(orb.minimumMaximum, orb.minimumMaximumText);
         createLabel(orb.screen, &lv_font_montserrat_14,
                     orbDisplayLayout::humidityCaption.y, "HUMIDITY");
         if (i != 0) {
@@ -898,87 +898,6 @@ void initializeDisplays() {
         lv_obj_set_style_text_font(orb.scaleMaximum, &lv_font_montserrat_14, 0);
         lv_label_set_text_fmt(orb.scaleMaximum, "%d", temperatureScales[currentTemperatureScale].maximum);
         lv_obj_align(orb.scaleMaximum, LV_ALIGN_BOTTOM_MID, 55, -18);
-    }
-}
-
-void clearStartupAnimation() {
-    for (size_t i = 0; i < displayCount; ++i) {
-        if (startupLayers[i]) lv_obj_del(startupLayers[i]);
-        startupLayers[i] = nullptr;
-        startupImages[i] = nullptr;
-    }
-    startupAnimationActive = false;
-}
-
-void initializeStartupAnimation() {
-    const uintptr_t start = reinterpret_cast<uintptr_t>(startupLogoStart);
-    const uintptr_t end = reinterpret_cast<uintptr_t>(startupLogoEnd);
-    if (end < start || end - start < 4) {
-        Serial.println("Invalid startup logo: missing image data");
-        return;
-    }
-    const uint16_t width = startupLogoStart[0] | (uint16_t(startupLogoStart[1]) << 8);
-    const uint16_t height = startupLogoStart[2] | (uint16_t(startupLogoStart[3]) << 8);
-    const size_t dataSize = end - start - 4;
-    if (!width || !height || width > 2047 || height > 2047 ||
-        dataSize != 64 + size_t((width + 1) / 2) * height) {
-        Serial.println("Invalid startup logo: dimensions or data size");
-        return;
-    }
-    startupLogo.header.cf = LV_IMG_CF_INDEXED_4BIT;
-    startupLogo.header.w = width;
-    startupLogo.header.h = height;
-    startupLogo.data_size = dataSize;
-    startupLogo.data = startupLogoStart + 4;
-
-    for (size_t i = 0; i < displayCount; ++i) {
-        startupLayers[i] = lv_obj_create(orbs[i].screen);
-        if (!startupLayers[i]) {
-            Serial.println("Failed to create startup animation layer");
-            clearStartupAnimation();
-            return;
-        }
-        lv_obj_set_size(startupLayers[i], TFT_WIDTH, TFT_HEIGHT);
-        lv_obj_set_pos(startupLayers[i], 0, 0);
-        lv_obj_set_style_pad_all(startupLayers[i], 0, 0);
-        lv_obj_set_style_border_width(startupLayers[i], 0, 0);
-        lv_obj_set_style_radius(startupLayers[i], 0, 0);
-        lv_obj_set_style_bg_color(startupLayers[i], lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(startupLayers[i], LV_OPA_COVER, 0);
-        lv_obj_clear_flag(startupLayers[i], LV_OBJ_FLAG_SCROLLABLE);
-        startupImages[i] = lv_img_create(startupLayers[i]);
-        if (!startupImages[i]) {
-            Serial.println("Failed to create startup logo");
-            clearStartupAnimation();
-            return;
-        }
-        lv_img_set_src(startupImages[i], &startupLogo);
-        lv_obj_set_pos(startupImages[i],
-                       startupLogoX(0, width, TFT_WIDTH, i, displayCount),
-                       (TFT_HEIGHT - int32_t(height)) / 2);
-    }
-    startupAnimationActive = true;
-}
-
-void serviceStartupAnimation() {
-    if (!startupAnimationActive) return;
-    const uint32_t now = millis();
-    if (!startupAnimationStarted) {
-        startupAnimationStarted = true;
-        startupAnimationStartMs = now;
-        startupAnimationFrameMs = now;
-        return;
-    }
-    const uint32_t elapsed = now - startupAnimationStartMs;
-    if (elapsed >= startupAnimationDurationMs) {
-        clearStartupAnimation();
-        return;
-    }
-    if (uint32_t(now - startupAnimationFrameMs) < 33) return;
-    startupAnimationFrameMs = now;
-    for (size_t i = 0; i < displayCount; ++i) {
-        lv_obj_set_x(startupImages[i],
-                     startupLogoX(elapsed, startupLogo.header.w, TFT_WIDTH, i, displayCount));
     }
 }
 
@@ -1025,18 +944,13 @@ void setup() {
     Serial.begin(115200);
     Serial.printf("Firmware version: %s\n", BLYNK_FIRMWARE_VERSION);
     logHeap("boot");
+    Serial.printf("Static history: %u bytes; Hub mirror: %u bytes; poll result: %u bytes\n",
+                  static_cast<unsigned>(sizeof(temperatureHistories)),
+                  static_cast<unsigned>(sizeof(HubMirror)),
+                  static_cast<unsigned>(sizeof(HubPollResult)));
     initializeDisplays();
     logHeap("after displays");
-    initializeStartupAnimation();
     lv_timer_handler();
-    logHeap("animation running");
-    while (startupAnimationActive) {
-        serviceStartupAnimation();
-        lv_timer_handler();
-        vTaskDelay(1);
-    }
-    lv_timer_handler();
-    logHeap("after animation");
 
     leftButtonLog.setup(BUTTON_LEFT_PIN, BUTTON_MODE, false);
     leftButtonLog.attachPress([]() {
