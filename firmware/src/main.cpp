@@ -659,7 +659,8 @@ void serviceHubMirror() {
 }
 
 void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
-                   const orbDisplayLayout::Bounds& bounds, const char* text) {
+                   const orbDisplayLayout::Bounds& bounds, char* text,
+                   lv_color_t valueColor, lv_color_t secondaryValueColor) {
     const lv_area_t area = {
         static_cast<lv_coord_t>(screen.x1 + bounds.x),
         static_cast<lv_coord_t>(screen.y1 + bounds.y),
@@ -673,15 +674,29 @@ void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
     lv_draw_label_dsc_t label;
     lv_draw_label_dsc_init(&label);
     label.font = &lv_font_montserrat_14;
-    label.color = lv_color_white();
     label.align = LV_TEXT_ALIGN_CENTER;
     label.flag = LV_TEXT_FLAG_EXPAND;
-    lv_draw_label(ctx, &label, &area, text, nullptr);
+    const lv_coord_t lineHeight = label.font->line_height + label.line_space;
+    unsigned lineNumber = 0;
+    char* line = text;
+    while (true) {
+        char* newline = strchr(line, '\n');
+        if (newline) *newline = '\0';
+        label.color = lineNumber == 0 ? lv_color_white() :
+            (lineNumber == 1 ? valueColor : secondaryValueColor);
+        lv_area_t lineArea = area;
+        lineArea.y1 = static_cast<lv_coord_t>(area.y1 + lineNumber * lineHeight);
+        lv_draw_label(ctx, &label, &lineArea, line, nullptr);
+        if (!newline) break;
+        *newline = '\n';
+        line = newline + 1;
+        ++lineNumber;
+    }
     ctx->clip_area = previousClip;
 }
 
 void drawTemperatureScale(lv_event_t* event) {
-    const OrbDisplay& orb = *static_cast<const OrbDisplay*>(lv_event_get_user_data(event));
+    OrbDisplay& orb = *static_cast<OrbDisplay*>(lv_event_get_user_data(event));
     lv_area_t area;
     lv_obj_get_coords(orb.screen, &area);
     const lv_coord_t width = lv_area_get_width(&area);
@@ -724,9 +739,10 @@ void drawTemperatureScale(lv_event_t* event) {
                     startAngle + (pointerStart < 0 ? 0 : pointerStart),
                     startAngle + orb.scaleDegrees);
     }
-    drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::average, orb.averageText);
+    drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::average,
+                  orb.averageText, lv_color_hex(0xffa500), lv_color_hex(0xffa500));
     drawStatistic(lv_event_get_draw_ctx(event), area, orbDisplayLayout::minimumMaximum,
-                  orb.minimumMaximumText);
+                  orb.minimumMaximumText, lv_color_hex(0xff0000), lv_color_hex(0x0080ff));
 }
 
 lv_obj_t* createLabel(lv_obj_t* screen, const lv_font_t* font, int y, const char* text) {
