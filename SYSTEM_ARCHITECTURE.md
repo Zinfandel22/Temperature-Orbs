@@ -188,6 +188,22 @@ the Orb in memory; access to that Orb datastream exposes the token. Restrict
 dashboard and account access, never share tokens or unredacted diagnostic
 logs, and rotate a token if it is exposed.
 
+## Orb firmware updates
+
+The default PlatformIO environment selects `partitions.csv`, which provides
+two 1.875 MiB OTA application slots (`app0` and `app1`), OTA selection data,
+NVS, and a 64 KiB core-dump partition. Edgent OTA installs an application in
+the inactive slot; each firmware image must fit within 1.875 MiB. A normal
+OTA update leaves the partition table and NVS provisioning data in place.
+
+The separate `partitions-debug.csv` table has only one application slot and
+does not support OTA. The generated `firmware_merged.bin` includes the
+bootloader, partition table, boot data, and application for USB installation
+at address `0x0`; flashing it overwrites NVS, so the Orb must be provisioned
+again. Use this merged image for initial installation or a partition-layout
+change, not for a routine OTA update. The merged image does not include a
+filesystem or core-dump image.
+
 These descriptions reflect the current firmware; end-to-end operation,
 especially after a change in network, token, or device configuration,
 should be verified on the actual hardware.
