@@ -33,6 +33,7 @@
 #endif
 #include "Interaction.h"
 #include "HubData.h"
+#include "OrbDisplayLayout.h"
 #include "OrbData.h"
 #include "StartupAnimation.h"
 #include "TemperatureHistory.h"
@@ -634,10 +635,11 @@ void serviceTemperatureHistory(uint32_t now) {
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText),
                      "Avg\n%s", average);
             snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
-                     "Min/Max\n%s\n%s", minimum, maximum);
+                     "Min %s\nMax %s", minimum, maximum);
         } else {
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText), "Avg\n--.-");
-            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText), "Min/Max\n--.-\n--.-");
+            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
+                     "Min --.-\nMax --.-");
         }
         lv_label_set_text_static(orbs[i].average, orbs[i].averageText);
         lv_label_set_text_static(orbs[i].minimumMaximum, orbs[i].minimumMaximumText);
@@ -842,21 +844,33 @@ void initializeDisplays() {
             snprintf(title, sizeof(title), "Node %u", static_cast<unsigned>(i));
         }
         createLabel(orb.screen, &lv_font_montserrat_14, 33, title);
-        orb.temperature = createLabel(orb.screen, &lv_font_montserrat_40, 55, "--.- \xC2\xB0" "F");
-        orb.humidity = createLabel(orb.screen, &lv_font_montserrat_28, 105, "--.- %");
-        orb.average = createLabel(orb.screen, &lv_font_montserrat_10, 134, "Avg\n--.-");
+        orb.temperature = createLabel(orb.screen, &lv_font_montserrat_40,
+                                      orbDisplayLayout::temperature.y, "--.- \xC2\xB0" "F");
+        lv_obj_set_width(orb.temperature, orbDisplayLayout::temperature.width);
+        orb.humidity = createLabel(orb.screen, &lv_font_montserrat_28,
+                                   orbDisplayLayout::humidity.y, "--.- %");
+        lv_obj_set_width(orb.humidity, orbDisplayLayout::humidity.width);
+        lv_obj_align(orb.humidity, LV_ALIGN_TOP_MID, 0, orbDisplayLayout::humidity.y);
+        orb.average = createLabel(orb.screen, &lv_font_montserrat_10,
+                                  orbDisplayLayout::average.y, "Avg\n--.-");
         lv_label_set_long_mode(orb.average, LV_LABEL_LONG_CLIP);
-        lv_obj_set_width(orb.average, 55);
-        lv_obj_align(orb.average, LV_ALIGN_TOP_LEFT, 15, 134);
-        orb.minimumMaximum = createLabel(orb.screen, &lv_font_montserrat_10, 134, "Min/Max\n--.-\n--.-");
+        lv_obj_set_width(orb.average, orbDisplayLayout::average.width);
+        lv_obj_align(orb.average, LV_ALIGN_TOP_LEFT, orbDisplayLayout::average.x,
+                     orbDisplayLayout::average.y);
+        orb.minimumMaximum = createLabel(orb.screen, &lv_font_montserrat_10,
+                                         orbDisplayLayout::minimumMaximum.y,
+                                         "Min --.-\nMax --.-");
         lv_label_set_long_mode(orb.minimumMaximum, LV_LABEL_LONG_CLIP);
-        lv_obj_set_width(orb.minimumMaximum, 55);
-        lv_obj_align(orb.minimumMaximum, LV_ALIGN_TOP_RIGHT, -15, 134);
+        lv_obj_set_width(orb.minimumMaximum, orbDisplayLayout::minimumMaximum.width);
+        lv_obj_align(orb.minimumMaximum, LV_ALIGN_TOP_LEFT,
+                     orbDisplayLayout::minimumMaximum.x, orbDisplayLayout::minimumMaximum.y);
         snprintf(orb.averageText, sizeof(orb.averageText), "Avg\n--.-");
-        snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText), "Min/Max\n--.-\n--.-");
+        snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText),
+                 "Min --.-\nMax --.-");
         lv_label_set_text_static(orb.average, orb.averageText);
         lv_label_set_text_static(orb.minimumMaximum, orb.minimumMaximumText);
-        createLabel(orb.screen, &lv_font_montserrat_14, 137, "HUMIDITY");
+        createLabel(orb.screen, &lv_font_montserrat_14,
+                    orbDisplayLayout::humidityCaption.y, "HUMIDITY");
         if (i != 0) {
             orb.battery = createLabel(orb.screen, &lv_font_montserrat_14, 154, "Battery --%");
         } else {
