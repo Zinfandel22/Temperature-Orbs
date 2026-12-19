@@ -604,6 +604,10 @@ void serviceHubResults() {
 void formatStatistic(char* text, size_t size, float value) {
     snprintf(text, size, fabs(value) < 1000 ? "%.1f" : "%.1e",
              static_cast<double>(value));
+    if (lv_txt_get_width(text, strlen(text), &lv_font_montserrat_14, 0,
+                         LV_TEXT_FLAG_NONE) > orbDisplayLayout::average.width) {
+        snprintf(text, size, "%.0e", static_cast<double>(value));
+    }
 }
 
 void serviceTemperatureHistory(uint32_t now) {
