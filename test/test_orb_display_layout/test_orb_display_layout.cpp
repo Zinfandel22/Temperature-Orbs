@@ -9,14 +9,21 @@ static_assert(minimum.x + minimum.width == average.x &&
               "Min, Avg, Max are evenly spaced left to right");
 static_assert(minimum.y == average.y && average.y == maximum.y,
               "statistics share the same rows");
-static_assert(!intersects(temperature, minimum) && !intersects(temperature, average) &&
-              !intersects(temperature, maximum), "statistics clear temperature");
+static_assert(minimum.x == 30 && average.x == 90 && maximum.x == 150 &&
+              minimum.y == 98 && minimum.height == 32 &&
+              average.height == 32 && maximum.height == 32,
+              "both statistics lines move up five pixels without changing columns");
+static_assert(temperature.y + temperature.height - minimum.y == 5,
+              "statistics overlap only the bottom five pixels of the temperature bounds");
 static_assert(!intersects(humidity, minimum) && !intersects(humidity, average) &&
               !intersects(humidity, maximum), "statistics clear humidity");
 static_assert(!intersects(humidity, connection) && !intersects(connection, contact) &&
               !intersects(contact, status), "humidity and lower rows do not overlap");
 static_assert(!intersects(status, scaleMinimum) && !intersects(status, scaleMaximum),
               "status clears bottom scale labels");
+static_assert(scaleMinimum.x == 67 && scaleMinimum.y == 210 &&
+              scaleMaximum.x == 147 && scaleMaximum.y == 210,
+              "scale labels stay at PR #8 positions because moving up overlaps status bounds");
 
 constexpr int statisticLineHeight = 16;
 static_assert(minimum.height >= 2 * statisticLineHeight &&
