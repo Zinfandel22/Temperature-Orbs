@@ -183,7 +183,13 @@ in the Orb device's V101 datastream for HTTPS polling.
    the bootloader, partition table, boot data, and application. Flash this
    merged file at address `0x0` on a 4 MB ESP32 DOIT DevKit V1. It overwrites
    the NVS provisioning area; the device must be provisioned again. The
-   filesystem and core-dump partitions are not included.
+   merged file does not include a filesystem or core-dump image.
+   The default `partitions.csv` table reserves two 1.875 MiB OTA application
+   slots (`app0` and `app1`), OTA selection data, NVS, and a 64 KiB core-dump
+   partition. OTA updates replace the inactive application slot; each
+   application image must fit in 1.875 MiB. Use the merged image for initial
+   installation or when changing the partition layout; a normal OTA update
+   does not replace the partition table or erase provisioning data.
 
 5. On first startup, Orb 1 shows `Add in Blynk app`; the node statuses show
    `Unknown` until their contact values are received. Enable Bluetooth
@@ -220,9 +226,11 @@ previous Edgent version; if it does not reconnect, reset and provision again.
 The stock example's GPIO 2 status LED is disabled because this project
 reserves that pin as `BUSY_PIN`; connection status is shown on the displays.
 
-The cloud connection uses TLS. Although Edgent includes OTA support, the
-current partition table has only one app slot and does not support OTA
-updates. If the template ID is missing or still a placeholder, Orb 1 shows
+The cloud connection uses TLS. Edgent OTA firmware updates are supported by
+the two application slots in the default `partitions.csv` table. The separate
+`partitions-debug.csv` table has only one application slot and is not OTA
+capable; it is not selected by the default PlatformIO environment. If the
+template ID is missing or still a placeholder, Orb 1 shows
 `Set template ID` and provisioning does not start. Edgent may print
 credentials during migration, so do not share unredacted serial logs.
 Hub polling uses a separate certificate-verified TLS 1.2 connection with a
@@ -252,9 +260,10 @@ failures caused by heap fragmentation during the handshake.
 Automatic Edgent core-dump upload is disabled because its additional TLS
 client can exhaust memory and cause a reboot loop. A crash dump remains on
 the device for inspection via the Edgent console. This also disables Edgent's
-startup metadata and firmware-update event; the Orb still sends its firmware
-version on V15. The project wraps Arduino-ESP32's DNS cache clearing with the
-lwIP core lock to prevent an assertion while SNTP is active.
+startup metadata and firmware-update event reporting; it does not disable OTA
+firmware installation. The Orb still sends its firmware version on V15. The
+project wraps Arduino-ESP32's DNS cache clearing with the lwIP core lock to
+prevent an assertion while SNTP is active.
 
 The pin defaults and SPI clock are in `firmware/config/config.system.h`.
 LVGL settings are in `platformio.ini`. Display initialization, the LVGL UI,
