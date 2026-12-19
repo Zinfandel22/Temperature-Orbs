@@ -8,15 +8,10 @@ complete system, data flows, datastreams, and status limitations.
 
 An ESP32 starter project for five 240x240 GC9A01 displays, LVGL 8 and
 Blynk. Orb 1 displays the hub sensor; Orbs 2-5 display Nodes 1-4.
-At startup the logo scrolls right to left across Orbs 5–1 for ten seconds
-before the normal screens appear. The animation runs once during setup;
-button handling, networking, and Hub polling start afterward. The main loop
+At startup, all five screens appear directly. The main loop
 services buttons and networking between LVGL updates, which are scheduled at
 least 5 ms apart. It also yields one RTOS tick approximately every 10 ms so
 lower-priority system tasks can run.
-The source logo is `firmware/assets/startup_logo.png`; after changing it,
-regenerate the embedded image with Pillow installed:
-`python scripts/convert_startup_logo.py firmware/assets/startup_logo.png firmware/assets/startup_logo.bin`.
 Temperatures arrive in Fahrenheit and are displayed without conversion. The segmented
 scale fills clockwise and clamps at either end; the numeric
 reading still shows the actual temperature outside that range. Readings start

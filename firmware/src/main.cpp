@@ -35,7 +35,6 @@
 #include "HubData.h"
 #include "OrbDisplayLayout.h"
 #include "OrbData.h"
-#include "StartupAnimation.h"
 #include "TemperatureHistory.h"
 #include <ArduinoHttpClient.h>
 #include <ESP_SSLClient.h>
@@ -60,8 +59,6 @@ constexpr size_t drawBufferLines = 5;
 constexpr uint32_t syncIntervalMs = 10000;
 constexpr uint32_t readingFreshMs = 60000;
 constexpr uint32_t hubPollTaskStackBytes = 11264;
-extern const uint8_t startupLogoStart[] asm("_binary_firmware_assets_startup_logo_bin_start");
-extern const uint8_t startupLogoEnd[] asm("_binary_firmware_assets_startup_logo_bin_end");
 int displayPins[displayCount] = {
     SCREEN_1_CS, SCREEN_2_CS, SCREEN_3_CS, SCREEN_4_CS, SCREEN_5_CS
 };
@@ -96,13 +93,6 @@ TemperatureHistory temperatureHistories[displayCount];
 bool statisticsReadingValid[displayCount] = {};
 uint32_t statisticsReadingTime = 0;
 size_t currentTemperatureScale = 0;
-lv_obj_t* startupLayers[displayCount] = {};
-lv_obj_t* startupImages[displayCount] = {};
-lv_img_dsc_t startupLogo = {};
-bool startupAnimationActive = false;
-bool startupAnimationStarted = false;
-uint32_t startupAnimationStartMs = 0;
-uint32_t startupAnimationFrameMs = 0;
 NodeAge nodeAges[displayCount - 1];
 NodeStatus nodeStatuses[displayCount - 1] = {};
 bool edgentStarted = false;
@@ -209,6 +199,8 @@ bool requestHub(HttpClient& http, HubTransport& transport, const char* endpoint,
     constexpr uint32_t heapCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     const size_t freeBefore = heap_caps_get_free_size(heapCaps);
     const size_t largestBefore = heap_caps_get_largest_free_block(heapCaps);
+    Serial.printf("Internal heap before Hub HTTPS: %u bytes free, %u largest block\n",
+                  static_cast<unsigned>(freeBefore), static_cast<unsigned>(largestBefore));
     transport.resetDiagnostics();
     const uint32_t started = millis();
     const int requestResult = http.get(path);
@@ -901,87 +893,6 @@ void initializeDisplays() {
     }
 }
 
-void clearStartupAnimation() {
-    for (size_t i = 0; i < displayCount; ++i) {
-        if (startupLayers[i]) lv_obj_del(startupLayers[i]);
-        startupLayers[i] = nullptr;
-        startupImages[i] = nullptr;
-    }
-    startupAnimationActive = false;
-}
-
-void initializeStartupAnimation() {
-    const uintptr_t start = reinterpret_cast<uintptr_t>(startupLogoStart);
-    const uintptr_t end = reinterpret_cast<uintptr_t>(startupLogoEnd);
-    if (end < start || end - start < 4) {
-        Serial.println("Invalid startup logo: missing image data");
-        return;
-    }
-    const uint16_t width = startupLogoStart[0] | (uint16_t(startupLogoStart[1]) << 8);
-    const uint16_t height = startupLogoStart[2] | (uint16_t(startupLogoStart[3]) << 8);
-    const size_t dataSize = end - start - 4;
-    if (!width || !height || width > 2047 || height > 2047 ||
-        dataSize != 64 + size_t((width + 1) / 2) * height) {
-        Serial.println("Invalid startup logo: dimensions or data size");
-        return;
-    }
-    startupLogo.header.cf = LV_IMG_CF_INDEXED_4BIT;
-    startupLogo.header.w = width;
-    startupLogo.header.h = height;
-    startupLogo.data_size = dataSize;
-    startupLogo.data = startupLogoStart + 4;
-
-    for (size_t i = 0; i < displayCount; ++i) {
-        startupLayers[i] = lv_obj_create(orbs[i].screen);
-        if (!startupLayers[i]) {
-            Serial.println("Failed to create startup animation layer");
-            clearStartupAnimation();
-            return;
-        }
-        lv_obj_set_size(startupLayers[i], TFT_WIDTH, TFT_HEIGHT);
-        lv_obj_set_pos(startupLayers[i], 0, 0);
-        lv_obj_set_style_pad_all(startupLayers[i], 0, 0);
-        lv_obj_set_style_border_width(startupLayers[i], 0, 0);
-        lv_obj_set_style_radius(startupLayers[i], 0, 0);
-        lv_obj_set_style_bg_color(startupLayers[i], lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(startupLayers[i], LV_OPA_COVER, 0);
-        lv_obj_clear_flag(startupLayers[i], LV_OBJ_FLAG_SCROLLABLE);
-        startupImages[i] = lv_img_create(startupLayers[i]);
-        if (!startupImages[i]) {
-            Serial.println("Failed to create startup logo");
-            clearStartupAnimation();
-            return;
-        }
-        lv_img_set_src(startupImages[i], &startupLogo);
-        lv_obj_set_pos(startupImages[i],
-                       startupLogoX(0, width, TFT_WIDTH, i, displayCount),
-                       (TFT_HEIGHT - int32_t(height)) / 2);
-    }
-    startupAnimationActive = true;
-}
-
-void serviceStartupAnimation() {
-    if (!startupAnimationActive) return;
-    const uint32_t now = millis();
-    if (!startupAnimationStarted) {
-        startupAnimationStarted = true;
-        startupAnimationStartMs = now;
-        startupAnimationFrameMs = now;
-        return;
-    }
-    const uint32_t elapsed = now - startupAnimationStartMs;
-    if (elapsed >= startupAnimationDurationMs) {
-        clearStartupAnimation();
-        return;
-    }
-    if (uint32_t(now - startupAnimationFrameMs) < 33) return;
-    startupAnimationFrameMs = now;
-    for (size_t i = 0; i < displayCount; ++i) {
-        lv_obj_set_x(startupImages[i],
-                     startupLogoX(elapsed, startupLogo.header.w, TFT_WIDTH, i, displayCount));
-    }
-}
-
 void serviceDisplay() {
     const char* status;
     switch (BlynkEdgent.getState()) {
@@ -1027,16 +938,7 @@ void setup() {
     logHeap("boot");
     initializeDisplays();
     logHeap("after displays");
-    initializeStartupAnimation();
     lv_timer_handler();
-    logHeap("animation running");
-    while (startupAnimationActive) {
-        serviceStartupAnimation();
-        lv_timer_handler();
-        vTaskDelay(1);
-    }
-    lv_timer_handler();
-    logHeap("after animation");
 
     leftButtonLog.setup(BUTTON_LEFT_PIN, BUTTON_MODE, false);
     leftButtonLog.attachPress([]() {
