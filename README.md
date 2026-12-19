@@ -69,6 +69,24 @@ synchronized. V14 is not displayed on Orb 1.
 | Orb 4 | Node 3 | V2 | V6 | V12 | V32 |
 | Orb 5 | Node 4 | V3 | V7 | V13 | V33 |
 
+Each screen shows a rolling 24-hour temperature Avg and Min/Max in Fahrenheit.
+History starts with the first eligible sample after reboot and is cleared on
+reboot. Each Orb samples independently at most once every 10 minutes; missed
+samples are not filled in, and samples older than 24 hours expire. A sample
+requires a successful data poll in the last 60 seconds, a confirmed online Hub,
+and a valid finite temperature other than the `-999` unavailable sentinel.
+Node samples also require a present, online contact less than 30 minutes old.
+Missing or stale readings are skipped. The Hub API does not provide measurement
+timestamps, so even a recently polled value from an online Hub is not proof of
+a recent sensor measurement; the contact-time limitations below also apply.
+
+The five fixed histories use 5,760 bytes for 720 floats and their 32-bit
+uptime timestamps, plus about 80 bytes of ring bookkeeping on ESP32. Fixed
+display text buffers add 480 bytes, plus label pointers and ten LVGL label
+objects allocated at display initialization. The small font also adds flash
+usage. No history is persisted, and statistics add no network requests or
+per-sample heap allocations; check available heap on hardware when using TLS.
+
 V10-V13 provide node status and contact time. Node screens show `Age HH:MM`,
 the elapsed time since the last report, recalculated on each Hub poll and
 capped at `99:59`. Age continues increasing when the Hub or Node is stale.
