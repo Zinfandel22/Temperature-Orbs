@@ -624,11 +624,11 @@ void serviceTemperatureHistory(uint32_t now) {
         if (stats.count) {
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText),
                      "Avg\n%.1f", static_cast<double>(stats.average));
-            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText), "Min/Max\n%.1f/%.1f",
+            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText), "Min/Max\n%.1f\n%.1f",
                      static_cast<double>(stats.minimum), static_cast<double>(stats.maximum));
         } else {
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText), "Avg\n--.-");
-            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText), "Min/Max\n--.-/--.-");
+            snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText), "Min/Max\n--.-\n--.-");
         }
         lv_label_set_text_static(orbs[i].average, orbs[i].averageText);
         lv_label_set_text_static(orbs[i].minimumMaximum, orbs[i].minimumMaximumText);
@@ -838,13 +838,13 @@ void initializeDisplays() {
         orb.average = createLabel(orb.screen, &lv_font_montserrat_10, 106, "Avg\n--.-");
         lv_label_set_long_mode(orb.average, LV_LABEL_LONG_CLIP);
         lv_obj_set_width(orb.average, 58);
-        lv_obj_align(orb.average, LV_ALIGN_TOP_LEFT, 20, 106);
-        orb.minimumMaximum = createLabel(orb.screen, &lv_font_montserrat_10, 106, "Min/Max\n--.-/--.-");
+        lv_obj_align(orb.average, LV_ALIGN_TOP_LEFT, 15, 106);
+        orb.minimumMaximum = createLabel(orb.screen, &lv_font_montserrat_10, 106, "Min/Max\n--.-\n--.-");
         lv_label_set_long_mode(orb.minimumMaximum, LV_LABEL_LONG_CLIP);
         lv_obj_set_width(orb.minimumMaximum, 58);
-        lv_obj_align(orb.minimumMaximum, LV_ALIGN_TOP_RIGHT, -20, 106);
+        lv_obj_align(orb.minimumMaximum, LV_ALIGN_TOP_RIGHT, -15, 106);
         snprintf(orb.averageText, sizeof(orb.averageText), "Avg\n--.-");
-        snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText), "Min/Max\n--.-/--.-");
+        snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText), "Min/Max\n--.-\n--.-");
         lv_label_set_text_static(orb.average, orb.averageText);
         lv_label_set_text_static(orb.minimumMaximum, orb.minimumMaximumText);
         createLabel(orb.screen, &lv_font_montserrat_14, 137, "HUMIDITY");
