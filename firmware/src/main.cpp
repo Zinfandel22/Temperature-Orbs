@@ -626,11 +626,11 @@ void serviceTemperatureHistory(uint32_t now) {
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText),
                      "Avg\n%s", average);
             snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
-                     "Min %s\nMax %s", minimum, maximum);
+                     "Min/Max\n%s\n%s", maximum, minimum);
         } else {
             snprintf(orbs[i].averageText, sizeof(orbs[i].averageText), "Avg\n--.-");
             snprintf(orbs[i].minimumMaximumText, sizeof(orbs[i].minimumMaximumText),
-                     "Min --.-\nMax --.-");
+                     "Min/Max\n--.-\n--.-");
         }
         lv_obj_invalidate(orbs[i].screen);
     }
@@ -668,7 +668,7 @@ void drawStatistic(lv_draw_ctx_t* ctx, const lv_area_t& screen,
     ctx->clip_area = &clip;
     lv_draw_label_dsc_t label;
     lv_draw_label_dsc_init(&label);
-    label.font = &lv_font_montserrat_10;
+    label.font = &lv_font_montserrat_14;
     label.color = lv_color_white();
     label.align = LV_TEXT_ALIGN_CENTER;
     label.flag = LV_TEXT_FLAG_EXPAND;
@@ -862,15 +862,19 @@ void initializeDisplays() {
         orb.temperature = createLabel(orb.screen, &lv_font_montserrat_40,
                                       orbDisplayLayout::temperature.y, "--.- \xC2\xB0" "F");
         lv_obj_set_width(orb.temperature, orbDisplayLayout::temperature.width);
-        orb.humidity = createLabel(orb.screen, &lv_font_montserrat_28,
+        orb.humidity = createLabel(orb.screen, &lv_font_montserrat_22,
                                    orbDisplayLayout::humidity.y, "--.- %");
         lv_obj_set_width(orb.humidity, orbDisplayLayout::humidity.width);
-        lv_obj_align(orb.humidity, LV_ALIGN_TOP_MID, 0, orbDisplayLayout::humidity.y);
+        lv_obj_align(orb.humidity, LV_ALIGN_TOP_LEFT,
+                     orbDisplayLayout::humidity.x, orbDisplayLayout::humidity.y);
         snprintf(orb.averageText, sizeof(orb.averageText), "Avg\n--.-");
         snprintf(orb.minimumMaximumText, sizeof(orb.minimumMaximumText),
-                 "Min --.-\nMax --.-");
-        createLabel(orb.screen, &lv_font_montserrat_14,
-                    orbDisplayLayout::humidityCaption.y, "HUMIDITY");
+                 "Min/Max\n--.-\n--.-");
+        lv_obj_t* humidityCaption = createLabel(orb.screen, &lv_font_montserrat_14,
+                                              orbDisplayLayout::humidityCaption.y, "HUMIDITY");
+        lv_obj_set_width(humidityCaption, orbDisplayLayout::humidityCaption.width);
+        lv_obj_align(humidityCaption, LV_ALIGN_TOP_LEFT, orbDisplayLayout::humidityCaption.x,
+                     orbDisplayLayout::humidityCaption.y);
         if (i != 0) {
             orb.battery = createLabel(orb.screen, &lv_font_montserrat_14, 154, "Battery --%");
         } else {
